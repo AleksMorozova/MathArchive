@@ -1,21 +1,21 @@
 import {
-  Alert, Box, Button, Checkbox, FormControlLabel, LinearProgress, MenuItem, Stack, Table,
+  Alert, Box, Button, LinearProgress, MenuItem, Stack, Table,
   TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Typography
 } from '@mui/material';
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { getApiErrorMessage } from '../../api/apiErrors';
-import { getTrainerLimits } from '../../api/documentsApi';
+import { getTopics, getTrainerLimits } from '../../api/documentsApi';
 import { compareLocalFiles, getReconciliationScope, indexStoredFiles } from '../../api/reconciliationApi';
 import { schoolGrades } from '../../constants/grades';
 import {
-  ancestors, createHasher, detectGrade, gradeLabel, mapLocalFile, resolveGrade, websiteOnly,
-  type FileReference, type Grade, type LocalFile, type Mapping, type Result, type Scope
+  ancestors, createHasher, detectGrade, gradeLabel, isServiceFile, mapLocalFile, resolveGrade, websiteOnly,
+  type FileReference, type Grade, type LocalFile, type Mapping, type Material, type Result, type Scope
 } from './localReconciliation';
 import { ReconciliationResults } from './ReconciliationResults';
 
 const scopeLabels: Record<Scope, string> = {
-  all: 'Усі вибрані класи', single: 'Один клас', partial: 'Частина добірки'
+  all: 'Повна добірка (5–11 і загальні)', single: 'Один клас', partial: 'Окрема тема'
 };
 const grades: Grade[] = [...schoolGrades, null];
 const gradeValue = (grade: Mapping) => grade === null ? 'general' : String(grade);
@@ -26,13 +26,13 @@ const nextFrame = () => new Promise<void>(resolve => setTimeout(resolve, 0));
 export function LocalReconciliationPage() {
   const [files, setFiles] = useState<LocalFile[]>([]);
   const [selection, setSelection] = useState('');
-  const [directorySelection, setDirectorySelection] = useState(false);
+  const [topic, setTopic] = useState('');
   const [overrides, setOverrides] = useState<Record<string, Mapping>>({});
   const [scope, setScope] = useState<Scope>('all');
-  const [single, setSingle] = useState<Grade>(5);
-  const [complete, setComplete] = useState<Grade[]>([]);
+  const [single, setSingle] = useState<Grade | 'unset'>('unset');
   const [results, setResults] = useState<Result[] | null>(null);
-  const [showWebsiteOnly, setShowWebsiteOnly] = useState(false);
+  const [reverseAvailable, setReverseAvailable] = useState(false);
+  const [inventory, setInventory] = useState<Material[] | null>(null);
   const [progress, setProgress] = useState<{ label: string; done: number; total?: number }>();
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
@@ -43,6 +43,7 @@ export function LocalReconciliationPage() {
   const cachedHashes = useRef(new WeakMap<File, string>());
   const indexCursor = useRef<string | null>(null);
   const limits = useQuery({ queryKey: ['trainer-limits'], queryFn: getTrainerLimits });
+  const topics = useQuery({ queryKey: ['topics'], queryFn: getTopics, enabled: scope === 'partial' && !!selection });
   const maximumTrainerSize = limits.data?.maximumFileSize ?? 1024 * 1024;
 
   useEffect(() => () => operation.current?.abort(), []);
@@ -64,15 +65,17 @@ export function LocalReconciliationPage() {
   const busy = progress !== undefined;
   const supported = mapped.filter(item => item.local.supported);
   const unknown = supported.filter(item => item.mapping === 'unknown').length;
-  const excluded = supported.filter(item => item.mapping === 'exclude' ||
-    (scope === 'single' && item.mapping !== 'unknown' && item.mapping !== single)).length;
-  const scopedGrades = grades.filter(grade => (scope !== 'single' || grade === single) &&
-    supported.some(item => item.mapping === grade));
-  const candidateCount = supported.length - excluded - unknown;
+  const selected = supported.filter(item => item.mapping !== 'exclude' &&
+    (scope === 'all' || item.mapping === 'unknown' || item.mapping === single || single === 'unset'));
+  const candidateCount = selected.length;
+  const excluded = supported.length - candidateCount;
+  const scopedGrades = scope === 'all' ? grades : single === 'unset' ? [] : [single];
+  const scopeReady = scopedGrades.length > 0 && (scope !== 'partial' || !!topic);
 
   function resetResults() {
     setResults(null);
-    setComplete([]);
+    setInventory(null);
+    setReverseAvailable(false);
     setError('');
     setNotice('');
   }
@@ -86,17 +89,18 @@ export function LocalReconciliationPage() {
     setFolderPage(0);
     resetResults();
     const picked = Array.from(input);
+    setSingle('unset');
+    setTopic('');
     const root = directory ? picked[0]?.webkitRelativePath.split('/')[0] : undefined;
     setSelection(root || (directory && !picked.length ? 'Вибрана папка' : 'Вибрані файли'));
-    setDirectorySelection(!!root);
-    setScope(root ? 'all' : 'partial');
+    setScope('partial');
     setProgress({ label: 'Зчитуємо список файлів', done: 0, total: picked.length });
     try {
       const parsed: LocalFile[] = [];
       for (let start = 0; start < picked.length; start += 200) {
         await nextFrame();
         controller.signal.throwIfAborted();
-        parsed.push(...picked.slice(start, start + 200).map((file, index) => mapLocalFile(file, start + index, maximumTrainerSize)));
+        parsed.push(...picked.slice(start, start + 200).filter(file => !isServiceFile(file)).map((file, index) => mapLocalFile(file, start + index, maximumTrainerSize)));
         setProgress({ label: 'Зчитуємо список файлів', done: parsed.length, total: picked.length });
       }
       setFiles(parsed);
@@ -104,6 +108,12 @@ export function LocalReconciliationPage() {
       if (detected !== 'unknown' && parsed.every(file => !file.supported || detectGrade(file.folder) === detected)) {
         setSingle(detected);
         setScope('single');
+      } else if (directory && (root?.trim().toLowerCase() === 'matharchive files' ||
+        parsed.some(file => file.folder.includes('/') && detectGrade(file.folder) !== 'unknown'))) {
+        setScope('all');
+      } else {
+        const inferred = new Set(parsed.map(file => detectGrade(file.folder)).filter(grade => grade !== 'unknown'));
+        if (inferred.size === 1) setSingle([...inferred][0]);
       }
     } catch {
       if (!controller.signal.aborted) setError('Не вдалося зчитати список файлів.');
@@ -119,7 +129,7 @@ export function LocalReconciliationPage() {
   }
 
   async function runComparison() {
-    if (operation.current || !supported.length) return;
+    if (operation.current || !selection || (!candidateCount && !scopeReady)) return;
     const controller = new AbortController();
     operation.current = controller;
     const { signal } = controller;
@@ -127,24 +137,20 @@ export function LocalReconciliationPage() {
     const references: FileReference[] = [];
     const localById = new Map<string, LocalFile>();
     const hashCounts = new Map<string, number>();
-    const gradeHashes = new Map<Grade, Set<string>>();
-    const blocked = new Set<Grade>();
+    let incompleteRun = false;
     let hasher: ReturnType<typeof createHasher> | undefined;
-    const confirmed = !directorySelection || scope === 'partial' || unknown ? [] : complete.filter(grade => scopedGrades.includes(grade));
+    const mappingsById = new Map(selected.map(({local, mapping}) => [local.id, mapping === 'exclude' ? 'unknown' as const : mapping]));
     setResults(null);
     setError('');
     setNotice('');
-    setShowWebsiteOnly(confirmed.length > 0);
+    setInventory(null);
+    setReverseAvailable(false);
     setProgress({ label: 'Обчислюємо SHA-256', done: 0, total: candidateCount });
     try {
       let hashed = 0;
-      for (const { local, mapping } of supported) {
+      for (const { local, mapping } of selected) {
         signal.throwIfAborted();
-        if (mapping === 'exclude' || (scope === 'single' && mapping !== 'unknown' && mapping !== single)) continue;
-        if (mapping === 'unknown') {
-          reviews.push({ id: local.id, local, grade: 'unknown', status: 'unknown', identical: [], sameName: [] });
-          continue;
-        }
+        if (mapping === 'exclude') continue;
         try {
           let hash = cachedHashes.current.get(local.file);
           if (!hash) {
@@ -152,15 +158,13 @@ export function LocalReconciliationPage() {
             hash = await hasher.hash(local.file);
             cachedHashes.current.set(local.file, hash);
           }
-          references.push({ id: local.id, hash, fileName: local.file.name, size: local.file.size, grade: mapping });
+          references.push({ id: local.id, hash, fileName: local.file.name, size: local.file.size, grade: mapping === 'unknown' ? null : mapping,
+            ...(mapping === 'unknown' ? { gradeUnknown: true } : {}) });
           localById.set(local.id, local);
           hashCounts.set(hash, (hashCounts.get(hash) ?? 0) + 1);
-          const hashes = gradeHashes.get(mapping) ?? new Set<string>();
-          hashes.add(hash);
-          gradeHashes.set(mapping, hashes);
         } catch {
           signal.throwIfAborted();
-          blocked.add(mapping);
+          incompleteRun = true;
           reviews.push({ id: local.id, local, grade: mapping, status: 'error', identical: [], sameName: [],
             error: 'Не вдалося прочитати файл або обчислити SHA-256.' });
         }
@@ -181,32 +185,37 @@ export function LocalReconciliationPage() {
           for (const reference of batch) {
             const match = byId.get(reference.id);
             const local = localById.get(reference.id)!;
+            const grade = mappingsById.get(reference.id)!;
             if (!match) {
-              blocked.add(reference.grade);
-              reviews.push({ id: reference.id, grade: reference.grade, local, status: 'error', identical: [], sameName: [],
+              incompleteRun = true;
+              reviews.push({ id: reference.id, grade, local, status: 'error', identical: [], sameName: [],
                 error: 'Сайт не повернув результат.' });
               continue;
             }
-            reviews.push({ ...match, grade: reference.grade, local, hash: reference.hash,
+            reviews.push({ ...match, grade, local, hash: reference.hash,
               duplicate: match.identical.length > 1 || (hashCounts.get(reference.hash) ?? 0) > 1 });
           }
         } catch (cause) {
           signal.throwIfAborted();
           for (const reference of batch) {
-            blocked.add(reference.grade);
-            reviews.push({ id: reference.id, grade: reference.grade, local: localById.get(reference.id),
+            incompleteRun = true;
+            reviews.push({ id: reference.id, grade: mappingsById.get(reference.id)!, local: localById.get(reference.id),
               status: 'error', identical: [], sameName: [], error: getApiErrorMessage(cause, 'Не вдалося порівняти файл із сайтом.') });
           }
         }
       }
-      const checkedGrades = confirmed.filter(grade => !blocked.has(grade));
-      if (checkedGrades.length) {
-        setProgress({ label: 'Перевіряємо повні добірки', done: 0 });
-        const materials = await getReconciliationScope(checkedGrades, signal);
-        reviews.push(...websiteOnly(materials, checkedGrades, gradeHashes, blocked));
+      if (scopeReady) {
+        setProgress({ label: 'Перевіряємо матеріали сайту', done: 0 });
+        const materials = (await getReconciliationScope(scopedGrades, signal)).filter(material => scope !== 'partial' || material.topic === topic);
+        signal.throwIfAborted();
+        if (!incompleteRun) {
+          reviews.push(...websiteOnly(materials, scopedGrades, reviews));
+          setReverseAvailable(true);
+        }
+        setInventory(materials);
       }
       setResults(reviews);
-      if (blocked.size) setNotice('Деякі файли не перевірено. Повторіть звірку після усунення помилок.');
+      if (incompleteRun) setNotice('Деякі файли не перевірено. Повторіть звірку, щоб отримати список відсутніх на комп’ютері.');
     } catch (cause) {
       if (reviews.length) setResults(reviews);
       if (signal.aborted) setNotice('Звірку скасовано. Нижче показано вже отримані результати.');
@@ -273,7 +282,6 @@ export function LocalReconciliationPage() {
         void selectFiles(event.currentTarget.files, false);
         event.currentTarget.value = '';
       }} />
-      <Button variant="outlined" disabled={busy} onClick={() => void backfill()}>Обчислити відсутні хеші сайту</Button>
     </Stack>
     {progress && <Stack gap={1} role="status">
       <Typography>{progress.label} · {progress.done}{progress.total !== undefined && ' / ' + progress.total}</Typography>
@@ -284,20 +292,29 @@ export function LocalReconciliationPage() {
     {error && <Alert severity="error">{error}</Alert>}
     {selection && <Typography variant="h6">{selection} · {files.length} файлів</Typography>}
     {selection && !files.length && !busy && <Alert severity="info">У вибраній папці немає файлів. Порожні підпапки браузер не передає.</Alert>}
-    {files.length > 0 && <>
+    {selection && <>
       <Stack direction={{ xs: 'column', sm: 'row' }} gap={2}>
         <TextField select label="Обсяг звірки" value={scope} disabled={busy} onChange={event => {
           setScope(event.target.value as Scope); resetResults();
         }}>
           {(Object.keys(scopeLabels) as Scope[]).map(value => <MenuItem key={value} value={value}>{scopeLabels[value]}</MenuItem>)}
         </TextField>
-        {scope === 'single' && <TextField select label="Клас для звірки" value={gradeValue(single)} disabled={busy} onChange={event => {
-          setSingle(parseGrade(event.target.value)); resetResults();
-        }}>{grades.map(grade => <MenuItem key={gradeValue(grade)} value={gradeValue(grade)}>{gradeLabel(grade)}</MenuItem>)}</TextField>}
+        {scope !== 'all' && <TextField select label="Клас для звірки" value={single === 'unset' ? 'unset' : gradeValue(single)} disabled={busy} onChange={event => {
+          setSingle(event.target.value === 'unset' ? 'unset' : parseGrade(event.target.value)); resetResults();
+        }}><MenuItem value="unset">Оберіть клас</MenuItem>{grades.map(grade => <MenuItem key={gradeValue(grade)} value={gradeValue(grade)}>{gradeLabel(grade)}</MenuItem>)}</TextField>}
+        {scope === 'partial' && <TextField select label="Тема на сайті" value={topic} disabled={busy || topics.isPending}
+          onChange={event => { setTopic(event.target.value); resetResults(); }}>
+          <MenuItem value="">Оберіть тему</MenuItem>
+          {(topics.data ?? []).map(value => <MenuItem key={value} value={value}>{value}</MenuItem>)}
+        </TextField>}
       </Stack>
+      {scope === 'partial' && !scopeReady && <Typography>Оберіть клас і тему для пошуку матеріалів, яких бракує у вибірці.</Typography>}
+      {scope === 'partial' && topics.isError && <Alert severity="error" action={<Button onClick={() => void topics.refetch()}>Повторити</Button>}>Не вдалося завантажити теми сайту.</Alert>}
       <Typography>До звірки: {candidateCount} · Без класу: {unknown} · Виключено: {excluded} · Непідтримувані: {files.length - supported.length}</Typography>
       {scopedGrades.length > 0 && <Typography color="text.secondary">{scopedGrades.map(grade => gradeLabel(grade) + ': ' +
         supported.filter(item => item.mapping === grade).length).join(' · ')}</Typography>}
+      <Box component="details"><Typography component="summary">Додаткові налаштування звірки</Typography>
+      <Button variant="outlined" disabled={busy} onClick={() => void backfill()}>Обчислити відсутні хеші сайту</Button>
       <TableContainer tabIndex={0} role="region" aria-label="Папки"><Table size="small" aria-label="Відповідність папок і класів">
         <TableHead><TableRow><TableCell>Папка</TableCell><TableCell>Визначений клас</TableCell>
           <TableCell>Підтримувані</TableCell><TableCell>Інші</TableCell><TableCell>Налаштування</TableCell></TableRow></TableHead>
@@ -321,25 +338,16 @@ export function LocalReconciliationPage() {
       </Stack>}
       <SelectionFiles files={files.filter(file => file.supported)} label="Підтримувані файли" />
       <SelectionFiles files={files.filter(file => !file.supported)} label="Непідтримувані файли" />
-      {scope === 'partial' || !directorySelection ? <Alert severity="info">Звіряємо лише вибрані файли. Інші матеріали сайту можуть бути в інших папках комп’ютера.</Alert>
-        : scopedGrades.length > 0 && <Stack>
-          <Typography>Для яких класів вибрано повну локальну добірку?</Typography>
-          {unknown > 0 && <Typography color="text.secondary">Спершу призначте клас невизначеним папкам або виключіть їх.</Typography>}
-          {scopedGrades.map(grade => <FormControlLabel key={gradeValue(grade)}
-            label={gradeLabel(grade) + ' — вибрано повну добірку'}
-            control={<Checkbox disabled={busy || unknown > 0} checked={complete.includes(grade)} onChange={(_, checked) => {
-              setResults(null);
-              setComplete(current => checked ? [...current, grade] : current.filter(item => item !== grade));
-            }} />} />)}
-        </Stack>}
-      <Button variant="contained" disabled={busy || (!candidateCount && !unknown)} onClick={() => void runComparison()} sx={{ alignSelf: 'flex-start' }}>
+      </Box>
+      <Alert severity="info">«Немає на комп’ютері» означає, що файл відсутній у вибраній папці або серед вибраних файлів.</Alert>
+      <Button variant="contained" disabled={busy || (!candidateCount && !scopeReady)} onClick={() => void runComparison()} sx={{ alignSelf: 'flex-start' }}>
         {results ? 'Повторити звірку' : 'Почати звірку'}
       </Button>
     </>}
     {results?.some(row => row.incomplete) && <Alert severity="info">
-      Для частини матеріалів сайту відсутні хеші. Обчисліть їх кнопкою вище та повторіть звірку.
+      Для частини матеріалів сайту відсутні хеші. Обчисліть їх у додаткових налаштуваннях та повторіть звірку.
     </Alert>}
-    {results && <ReconciliationResults results={results} total={files.length} showWebsiteOnly={showWebsiteOnly}
+    {results && <ReconciliationResults results={results} inventory={inventory} grades={scopedGrades} reverseAvailable={reverseAvailable}
       maximumTrainerSize={maximumTrainerSize} onModified={() => void runComparison()} />}
   </Stack>;
 }

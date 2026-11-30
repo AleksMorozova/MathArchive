@@ -18,6 +18,8 @@ public interface IDocumentRepository
 
     Task<IReadOnlyList<ReconciliationMaterial>> FindReconciliationMaterialsAsync(string[] hashes, string[] names,
         long[] sizes, CancellationToken ct) => throw new NotSupportedException();
+    Task<Dictionary<Guid, Document>> GetArchiveDocumentsAsync(Guid[] ids, CancellationToken ct)
+        => throw new NotSupportedException();
     Task<IReadOnlyList<ReconciliationMaterial>> GetReconciliationScopeAsync(int?[] grades, CancellationToken ct)
         => throw new NotSupportedException();
     Task<IReadOnlyList<HashBackfillItem>> GetUnhashedFilesAsync(Guid? after, int limit, CancellationToken ct)

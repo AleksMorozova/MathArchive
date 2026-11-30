@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { detectGrade, mapLocalFile, resolveGrade, websiteOnly, type Grade, type Material } from './localReconciliation';
+import { detectGrade, isServiceFile, mapLocalFile, resolveGrade, websiteOnly, type Grade, type Material, type Result } from './localReconciliation';
 
 describe('local grade detection', () => {
   it.each([
@@ -11,6 +11,16 @@ describe('local grade detection', () => {
     ['Архів/5 клас/6 клас', 'unknown'], ['Архів/5 клас 7 клас', 'unknown'],
     ['5 клас/Загальні матеріали', 'unknown'], ['Теми 5–11', 'unknown'], ['', 'unknown']
   ])('detects %s as %s', (folder, expected) => expect(detectGrade(folder)).toBe(expected));
+
+  it.each(['общее', 'общие', 'загальне', 'загальні', 'загальні матеріали', 'general', 'common'])('recognizes general alias %s', alias =>
+    expect(detectGrade('MathArchive files/  ' + alias.toUpperCase() + '  / nested')).toBeNull());
+
+  it('excludes site verification files while keeping root images and ordinary HTML', () => {
+    for (const [name, expected] of [['google0123456789abcdef.html', true], ['googleXXXXXXXX.html', true],
+      ['googleclassroom.html', false], ['photo_123.jpg', false]] as const) {
+      expect(isServiceFile(new File(['test'], name))).toBe(expected);
+    }
+  });
 
   it('applies folder corrections to all nested files and preserves parent exclusions', () => {
     expect(resolveGrade('Архів/Інше/Олімпіада', { 'Архів/Інше': 10 })).toBe(10);
@@ -28,17 +38,22 @@ describe('local grade detection', () => {
   });
 });
 
-describe('grade-wide website-only results', () => {
+describe('reverse reconciliation', () => {
   const material = (id: string, grade: Grade, hash: string | null, trainerGrades: number[] = []): Material =>
-    ({ id, grade, hash, trainerGrades, fileName: id + '.pdf', title: id, size: 4, updatedAt: '' });
+    ({ id, grade, hash, trainerGrades, fileName: id + '.pdf', title: id, size: 4, updatedAt: '', createdAt: '', topic: '' });
 
-  it('uses only confirmed complete grades, considers trainer grades and withholds incomplete comparisons', () => {
+  it('matches globally, scopes the inventory, and counts a multi-grade material only once', () => {
     const materials = [material('same', 7, 'A'), material('other', 8, 'B'), material('new', 7, 'C'),
       material('unknown', 7, null), material('trainer', 5, 'D', [5, 7])];
-    const local = new Map<Grade, Set<string>>([[7, new Set(['A'])]]);
-    expect(websiteOnly(materials, [], local, new Set())).toEqual([]);
-    expect(websiteOnly(materials, [7], local, new Set()).map(row => [row.website?.id, row.status]))
+    const local: Result[] = [{ id: 'renamed', grade: 'unknown', hash: 'A', status: 'matched', identical: [], sameName: [] }];
+    expect(websiteOnly(materials, [], local)).toEqual([]);
+    expect(websiteOnly(materials, [5, 7], local).map(row => [row.website?.id, row.status]))
       .toEqual([['new', 'websiteOnly'], ['unknown', 'review'], ['trainer', 'websiteOnly']]);
-    expect(websiteOnly(materials, [7], local, new Set([7]))).toEqual([]);
+  });
+
+  it('leaves a plausible updated version out of confirmed reverse misses', () => {
+    const website = material('same-name', 7, 'B');
+    const local: Result = { id: 'updated', grade: 7, hash: 'A', status: 'updated', identical: [], sameName: [website] };
+    expect(websiteOnly([website], [7], [local])[0].status).toBe('review');
   });
 });
