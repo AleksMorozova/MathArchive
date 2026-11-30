@@ -72,7 +72,7 @@ public sealed class GlobalExceptionHandler(
                 Status = StatusCodes.Status400BadRequest,
                 Detail = "The request could not be processed."
             },
-            DbUpdateConcurrencyException => CreateConflict(),
+            DbUpdateConcurrencyException or MaterialChangedException => CreateConflict(),
             DbUpdateException dbUpdateException when IsUniqueConstraintViolation(dbUpdateException) => CreateConflict(),
             OperationCanceledException => new ProblemDetails
             {
@@ -144,6 +144,7 @@ public sealed class GlobalExceptionHandler(
             or AiLimitExceededException
             or BadHttpRequestException
             or DbUpdateConcurrencyException
+            or MaterialChangedException
             or OperationCanceledException
             || exception is DbUpdateException dbUpdateException && IsUniqueConstraintViolation(dbUpdateException);
     }

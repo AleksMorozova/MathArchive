@@ -16,7 +16,7 @@ public sealed class Document
         string storedFileName,
         string contentType,
         long fileSize,
-        DateTimeOffset createdAt)
+        DateTimeOffset createdAt, string? contentHash = null)
     {
         Id = Guid.NewGuid();
         Title = title.Trim();
@@ -28,6 +28,7 @@ public sealed class Document
         StoredFileName = storedFileName;
         ContentType = contentType;
         FileSize = fileSize;
+        ContentHash = contentHash;
         CreatedAt = createdAt;
         UpdatedAt = createdAt;
     }
@@ -41,6 +42,7 @@ public sealed class Document
     public string OriginalFileName { get; private set; } = string.Empty;
     public string StoredFileName { get; private set; } = string.Empty;
     public string ContentType { get; private set; } = string.Empty;
+    public string? ContentHash { get; private set; }
     public long FileSize { get; private set; }
     public DateTimeOffset CreatedAt { get; private set; }
     public DateTimeOffset UpdatedAt { get; private set; }
@@ -69,12 +71,13 @@ public sealed class Document
         UpdatedAt = updatedAt;
     }
 
-    public void ReplaceFile(string originalFileName, string storedFileName, string contentType, long fileSize, DateTimeOffset updatedAt)
+    public void ReplaceFile(string originalFileName, string storedFileName, string contentType, long fileSize, DateTimeOffset updatedAt, string? contentHash = null)
     {
         OriginalFileName = originalFileName;
         StoredFileName = storedFileName;
         ContentType = contentType;
         FileSize = fileSize;
+        ContentHash = contentHash;
         UpdatedAt = updatedAt;
     }
 

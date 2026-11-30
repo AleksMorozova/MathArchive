@@ -13,6 +13,7 @@ public static class DependencyInjection
     public static IServiceCollection AddApplication(this IServiceCollection services)
     {
         services.AddScoped<DocumentService>();
+        services.AddScoped<LocalReconciliationService>();
         services.AddScoped<Testing.TestingService>();
         services.AddScoped<IValidator<MathArchive.Domain.Testing.TestDefinition>, Testing.TestDefinitionValidator>();
         services.AddScoped<IValidator<Testing.StartAttempt>, Testing.StartAttemptValidator>();

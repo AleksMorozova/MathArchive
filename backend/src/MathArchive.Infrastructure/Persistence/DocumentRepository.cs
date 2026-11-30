@@ -125,6 +125,39 @@ public sealed class DocumentRepository(MathArchiveDbContext dbContext) : IDocume
             .ToListAsync(cancellationToken);
     }
 
+    public async Task<IReadOnlyList<ReconciliationMaterial>> FindReconciliationMaterialsAsync(
+        string[] hashes, string[] names, long[] sizes, CancellationToken ct) =>
+        await ProjectReconciliation(dbContext.Documents.Where(x =>
+            (x.ContentHash != null && hashes.Contains(x.ContentHash)) ||
+            names.Contains(x.OriginalFileName.ToLower()) ||
+            (x.ContentHash == null && sizes.Contains(x.FileSize)))).ToListAsync(ct);
+
+    public async Task<IReadOnlyList<ReconciliationMaterial>> GetReconciliationScopeAsync(int?[] grades, CancellationToken ct)
+    {
+        var numbered = grades.OfType<int>().ToArray();
+        var general = grades.Contains(null);
+        return await ProjectReconciliation(dbContext.Documents.Where(x =>
+            (general && x.Grade == null) || (x.Grade.HasValue && numbered.Contains(x.Grade.Value)) ||
+            x.TrainerGrades.Any(grade => numbered.Contains(grade)))).ToListAsync(ct);
+    }
+
+    private static IQueryable<ReconciliationMaterial> ProjectReconciliation(IQueryable<Document> query) =>
+        query.AsNoTracking().OrderBy(x => x.Title).ThenBy(x => x.Id).Select(x => new ReconciliationMaterial(
+            x.Id, x.Title, x.OriginalFileName, x.FileSize, x.Grade, x.TrainerGrades, x.ContentHash, x.UpdatedAt));
+
+    public async Task<IReadOnlyList<HashBackfillItem>> GetUnhashedFilesAsync(Guid? after, int limit, CancellationToken ct)
+    {
+        var query = dbContext.Documents.AsNoTracking().Where(x => x.ContentHash == null);
+        if (after is { } cursor)
+            query = query.Where(x => x.Id.CompareTo(cursor) > 0);
+        return await query.OrderBy(x => x.Id).Take(limit)
+            .Select(x => new HashBackfillItem(x.Id, x.StoredFileName, x.FileSize)).ToListAsync(ct);
+    }
+
+    public async Task<bool> TrySetContentHashAsync(HashBackfillItem item, string hash, CancellationToken ct) =>
+        await dbContext.Documents.Where(x => x.Id == item.Id && x.StoredFileName == item.StoredFileName && x.ContentHash == null)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.ContentHash, hash), ct) == 1;
+
     public void Add(Document document)
     {
         dbContext.Documents.Add(document);

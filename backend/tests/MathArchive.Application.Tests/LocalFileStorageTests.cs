@@ -33,6 +33,7 @@ public sealed class LocalFileStorageTests
             Assert.Equal("material.PDF", result.OriginalFileName);
             Assert.EndsWith(".pdf", result.StoredFileName, StringComparison.Ordinal);
             Assert.Equal(content.Length, result.FileSize);
+            Assert.Equal(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(content)), result.ContentHash);
             Assert.Equal(content, await File.ReadAllBytesAsync(Path.Combine(rootPath, result.StoredFileName)));
         }
         finally

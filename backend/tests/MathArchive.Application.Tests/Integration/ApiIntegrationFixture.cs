@@ -138,6 +138,13 @@ public sealed class ApiIntegrationFixture : IAsyncLifetime
         return client;
     }
 
+    public async Task ClearDocumentContentHashesAsync()
+    {
+        await using var scope = Factory.Services.CreateAsyncScope();
+        var dbContext = scope.ServiceProvider.GetRequiredService<MathArchiveDbContext>();
+        await dbContext.Documents.ExecuteUpdateAsync(setters => setters.SetProperty(x => x.ContentHash, (string?)null));
+    }
+
     public async Task<int> CountDocumentsAsync()
     {
         await using var scope = Factory.Services.CreateAsyncScope();

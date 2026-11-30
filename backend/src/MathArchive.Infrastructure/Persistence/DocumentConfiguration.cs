@@ -23,9 +23,11 @@ public sealed class DocumentConfiguration : IEntityTypeConfiguration<Document>
         builder.Property(x => x.OriginalFileName).HasColumnName("original_file_name").HasMaxLength(260).IsRequired();
         builder.Property(x => x.StoredFileName).HasColumnName("stored_file_name").HasMaxLength(260).IsRequired();
         builder.Property(x => x.ContentType).HasColumnName("content_type").HasMaxLength(160).IsRequired();
+        builder.Property(x => x.ContentHash).HasColumnName("content_hash").HasMaxLength(64);
+        builder.HasIndex(x => x.ContentHash).HasDatabaseName("ix_documents_content_hash");
         builder.Property(x => x.FileSize).HasColumnName("file_size").IsRequired();
         builder.Property(x => x.CreatedAt).HasColumnName("created_at").IsRequired();
-        builder.Property(x => x.UpdatedAt).HasColumnName("updated_at").IsRequired();
+        builder.Property(x => x.UpdatedAt).HasColumnName("updated_at").IsRequired().IsConcurrencyToken();
         builder.Property(x => x.DownloadCount).HasColumnName("download_count").IsRequired();
         builder.Property(x => x.DisplayOrder).HasColumnName("display_order").HasDefaultValue(0).IsRequired();
 

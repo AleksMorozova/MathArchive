@@ -28,7 +28,7 @@ const AdminDocumentsPage = lazy(() => import('./pages/admin/AdminDocumentsPage')
 const AdminDocumentOrderPage = lazy(() => import('./pages/admin/AdminDocumentOrderPage').then((module) => ({ default: module.AdminDocumentOrderPage })));
 const DocumentFormPage = lazy(() => import('./pages/admin/DocumentFormPage').then((module) => ({ default: module.DocumentFormPage })));
 const LoginPage = lazy(() => import('./pages/admin/LoginPage').then((module) => ({ default: module.LoginPage })));
-const StorageAuditPage = lazy(() => import('./pages/admin/StorageAuditPage').then((module) => ({ default: module.StorageAuditPage })));
+const AdminStoragePage = lazy(() => import('./pages/admin/AdminStoragePage').then((module) => ({ default: module.AdminStoragePage })));
 const AnalyticsPage = lazy(() => import('./pages/admin/AnalyticsPage').then((module) => ({ default: module.AnalyticsPage })));
 const AiMaterialFormPage = lazy(() => import('./pages/admin/AiMaterialFormPage').then((module) => ({ default: module.AiMaterialFormPage })));
 const AiUsagePage = lazy(() => import('./pages/admin/AiUsagePage').then((module) => ({ default: module.AiUsagePage })));
@@ -83,7 +83,7 @@ const router = createBrowserRouter([
       { path: 'tests/:id/edit', element: <TestEditorPage /> },
       { path: 'tests/statistics', element: <TestStatisticsPage /> },
       { path: 'tests/attempts/:id', element: <AdminAttemptPage /> },
-      { path: 'storage', element: <StorageAuditPage /> },
+      { path: 'storage', element: <AdminStoragePage /> },
       { path: 'analytics', element: <AnalyticsPage /> },
       { path: 'ai-usage', element: <AiUsagePage /> },
       { path: 'assistant', element: <AssistantAdminPage /> },

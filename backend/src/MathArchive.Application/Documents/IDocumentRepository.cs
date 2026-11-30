@@ -16,6 +16,15 @@ public interface IDocumentRepository
     Task<IReadOnlyList<DocumentStorageReference>> GetStorageReferencesAsync(CancellationToken cancellationToken) =>
         throw new NotSupportedException("This repository implementation does not support storage audits.");
 
+    Task<IReadOnlyList<ReconciliationMaterial>> FindReconciliationMaterialsAsync(string[] hashes, string[] names,
+        long[] sizes, CancellationToken ct) => throw new NotSupportedException();
+    Task<IReadOnlyList<ReconciliationMaterial>> GetReconciliationScopeAsync(int?[] grades, CancellationToken ct)
+        => throw new NotSupportedException();
+    Task<IReadOnlyList<HashBackfillItem>> GetUnhashedFilesAsync(Guid? after, int limit, CancellationToken ct)
+        => throw new NotSupportedException();
+    Task<bool> TrySetContentHashAsync(HashBackfillItem item, string hash, CancellationToken ct)
+        => throw new NotSupportedException();
+
     void Add(Document document);
 
     void Remove(Document document);

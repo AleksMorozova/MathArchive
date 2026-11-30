@@ -310,6 +310,9 @@ POST   /api/admin/documents
 GET    /api/admin/storage/audit
 GET    /api/admin/analytics?from=<timestamp>&to=<timestamp>
 POST   /api/admin/storage/cleanup-orphans
+POST   /api/admin/storage/reconciliation/compare
+POST   /api/admin/storage/reconciliation/scope
+POST   /api/admin/storage/reconciliation/index?after=<cursor>
 PUT    /api/admin/documents/{id}
 DELETE /api/admin/documents/{id}
 ```
@@ -327,6 +330,18 @@ The admin list reuses this endpoint with `sort=CreatedAtDescending` and class/da
 Analytics event types are `SiteVisit`, `DocumentPreview`, and `DocumentDownload`. New events authenticated with the `Admin` role are acknowledged but excluded from persistence and reports. The admin report returns `summary.documentDownloads` and per-document `downloadCount`, counting MathArchive file-open/download actions, not browser PDF-viewer activity. These period-filtered analytics counts are separate from the existing document metadata `downloadCount`, which increments only through the backend `/download` operation. Embedded previews use `/preview` and do not increment that counter.
 
 See the [analytics guide](docs/analytics.md) for tracking, privacy, date boundaries, migrations, and tests, and the [storage audit guide](docs/course-project/README.md) for reconciliation and cleanup.
+
+### Comparing a local folder
+
+Open **Сховище → Звірка з комп’ютером**. Select a root folder, one class folder, or individual files, then review the inferred grades and exclude folders outside the comparison. Names such as `5 клас Математика`, `5-й клас`, `Клас 5`, `05`, `5 grade`, `Grade 5`, and `Загальні матеріали` are recognized. A bare grade number is recognized at the selected root or one level below it when a parent grade has yet to be detected. Named grades in deeper folders can conflict with parent grades and require a manual assignment. Nested subject folders inherit the grade. MathArchive stores free-text topics and has no subject field.
+
+Comparisons send batches of up to 100 entries with a file ID, SHA-256 hash, filename, size, and grade. The browser keeps relative paths and file bytes for the session. Exact content matches are searched across all grades, while filename matches are shown as candidates. Results marked **Лише на сайті** require an explicit confirmation for each complete grade folder. Individual-file selections and partial comparisons omit this result. If local files change, select the folder again before repeating the comparison.
+
+Use **Обчислити відсутні хеші сайту** to index files uploaded before the migration. The admin-only action processes up to 16 stored files per request, one file at a time, with a cursor for continuation. Successful hashes are saved immediately. Missing or unreadable files remain eligible for a later retry. Existing storage integrity checks can help identify files that are missing or the wrong size. The comparison itself reads document metadata. Records without hashes that have a relevant size or filename are treated as uncertain.
+
+Run the EF Core migration **AddDocumentContentHash** before enabling the updated frontend. It adds nullable hashes and lookup indexes. New uploads and replacements calculate SHA-256 while writing files through existing storage. The browser uses one Web Worker with the existing upload size limits, up to 20 MiB per file. Oversized, empty, and unsupported files are shown in the preview. Directory pickers provide files and their paths, so empty subfolders are unavailable. Browser hashing requires a secure context such as HTTPS or localhost.
+
+Missing files can be queued for review and uploaded through the existing document API. Each file keeps its proposed grade until edited. A bulk upload can partially succeed, and the review dialog identifies which uploads can be retried. The edit form uses the original material ID and rejects stale reconciliation changes. The public URL and its QR code therefore continue to identify the same material.
 
 ## Tests
 

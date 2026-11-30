@@ -1,3 +1,5 @@
+using System.Buffers;
+using System.Security.Cryptography;
 using MathArchive.Application.Files;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -20,14 +22,26 @@ public sealed class LocalFileStorage(
 
         try
         {
-            long length;
-            await using (var targetStream = File.Create(targetPath))
+            await using var target = new FileStream(targetPath, FileMode.Create, FileAccess.Write,
+                FileShare.None, 81920, useAsync: true);
+            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            var buffer = ArrayPool<byte>.Shared.Rent(81920);
+            try
             {
-                await stream.CopyToAsync(targetStream, cancellationToken);
-                length = targetStream.Length;
+                int read;
+                while ((read = await stream.ReadAsync(buffer.AsMemory(0, 81920), cancellationToken)) != 0)
+                {
+                    await target.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
+                    hash.AppendData(buffer.AsSpan(0, read));
+                }
+                cancellationToken.ThrowIfCancellationRequested();
+                return new StoredFileResult(Path.GetFileName(originalFileName), storedFileName, contentType,
+                    target.Length, Convert.ToHexString(hash.GetHashAndReset()));
             }
-
-            return new StoredFileResult(Path.GetFileName(originalFileName), storedFileName, contentType, length);
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(buffer);
+            }
         }
         catch (Exception saveException)
         {

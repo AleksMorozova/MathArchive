@@ -177,6 +177,38 @@ describe('DocumentFormPage', () => {
     expect(screen.queryByLabelText('Назва')).not.toBeInTheDocument();
   });
 
+  it('confirms a reconciled replacement and sends the original ID, version and file hash', async () => {
+    const user = userEvent.setup();
+    const material = createLoadedDocument();
+    vi.mocked(getDocument).mockResolvedValue(material);
+    vi.mocked(updateDocument).mockResolvedValueOnce(material);
+    const onSaved = vi.fn();
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+    try {
+      render(<QueryClientProvider client={createQueryClient()}><MemoryRouter>
+        <DocumentFormPage mode="edit" reconciliation={{
+          id: material.id, updatedAt: material.updatedAt, hash: 'A'.repeat(64),
+          file: new File(['replacement'], 'same.pdf', { type: 'application/pdf' }), onSaved, onCancel: vi.fn()
+        }} />
+      </MemoryRouter></QueryClientProvider>);
+
+      const submit = await screen.findByRole('button', { name: 'Завантажити' });
+      await user.click(submit);
+      expect(confirm).toHaveBeenCalledTimes(1);
+      expect(updateDocument).not.toHaveBeenCalled();
+      await user.click(submit);
+      await waitFor(() => expect(onSaved).toHaveBeenCalledOnce());
+      const [id, data] = vi.mocked(updateDocument).mock.calls[0];
+      expect(id).toBe(material.id);
+      expect(data.get('expectedUpdatedAt')).toBe(material.updatedAt);
+      expect(data.get('expectedContentHash')).toBe('A'.repeat(64));
+      expect(data.get('title')).toBe(material.title);
+      expect(data.get('topic')).toBe(material.topic);
+    } finally {
+      confirm.mockRestore();
+    }
+  });
+
   it('renders edit form values after the document is loaded', async () => {
     const queryClient = createQueryClient();
     vi.mocked(getDocument).mockResolvedValueOnce(createLoadedDocument());

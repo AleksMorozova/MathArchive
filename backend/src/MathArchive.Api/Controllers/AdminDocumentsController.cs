@@ -12,6 +12,9 @@ namespace MathArchive.Api.Controllers;
 [Route("api/admin/documents")]
 public sealed class AdminDocumentsController(DocumentService documentService) : ControllerBase
 {
+    // Review-based uploads can be retried or submitted from multiple tabs.
+    private static readonly SemaphoreSlim ReconciliationUploadSlot = new(1);
+
     [HttpPost]
     [RequestSizeLimit(FileValidationRules.MaximumFileSize + 1024 * 1024)]
     public async Task<ActionResult<DocumentDto>> Create([FromForm] DocumentFormRequest request, CancellationToken cancellationToken)
@@ -22,11 +25,21 @@ public sealed class AdminDocumentsController(DocumentService documentService) : 
             return ValidationProblem(ModelState);
         }
 
-        var document = await documentService.CreateAsync(
-            new CreateDocumentCommand(ToMetadata(request), ToUploadedFile(request.File)),
-            cancellationToken);
-
-        return CreatedAtAction(nameof(DocumentsController.GetDocument), "Documents", new { id = document.Id }, document);
+        var reviewed = request.ExpectedContentHash is not null;
+        if (reviewed)
+            await ReconciliationUploadSlot.WaitAsync(cancellationToken);
+        try
+        {
+            var document = await documentService.CreateAsync(
+                new CreateDocumentCommand(ToMetadata(request), ToUploadedFile(request.File), request.ExpectedContentHash),
+                cancellationToken);
+            return CreatedAtAction(nameof(DocumentsController.GetDocument), "Documents", new { id = document.Id }, document);
+        }
+        finally
+        {
+            if (reviewed)
+                ReconciliationUploadSlot.Release();
+        }
     }
 
     [HttpPut("{id:guid}")]
@@ -35,7 +48,7 @@ public sealed class AdminDocumentsController(DocumentService documentService) : 
     {
         var document = await documentService.UpdateAsync(
             id,
-            new UpdateDocumentCommand(ToMetadata(request), request.File is null ? null : ToUploadedFile(request.File)),
+            new UpdateDocumentCommand(ToMetadata(request), request.File is null ? null : ToUploadedFile(request.File), request.ExpectedUpdatedAt, request.ExpectedContentHash),
             cancellationToken);
 
         return document is null ? MaterialNotFound() : Ok(document);
