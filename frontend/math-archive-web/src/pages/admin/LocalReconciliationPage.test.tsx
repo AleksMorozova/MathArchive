@@ -33,7 +33,11 @@ function renderPage() {
 async function selectFolder(files: File[]) {
   await waitFor(() => expect(screen.getByRole('button', { name: 'Вибрати папку' })).toBeEnabled());
   fireEvent.change(screen.getByLabelText('Локальна папка'), { target: { files } });
-  return screen.findByRole('button', { name: 'Почати звірку' });
+  return waitFor(() => {
+    const start = screen.getByRole('button', { name: 'Почати звірку' });
+    expect(start).toBeEnabled();
+    return start;
+  });
 }
 
 describe('local reconciliation', () => {
