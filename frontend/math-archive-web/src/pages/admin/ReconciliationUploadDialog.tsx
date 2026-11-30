@@ -24,7 +24,7 @@ export function ReconciliationUploadDialog({ rows, maximumTrainerSize, onClose }
     const grade = row.grade === 'unknown' ? null : row.grade;
     return { row, form: {
       file, title: file.name.replace(/\.[^.]+$/, '').slice(0, 200), description: '', topic: '',
-      grade, materialScope: grade === null ? 'general' : 'grade',
+      grade, materialScope: row.grade === null ? 'general' : 'grade',
       documentType: trainer ? 'InteractiveTrainer' : '', trainerGrades: grade === null ? [] : [grade], trainerPublished: true
     } };
   }));
@@ -95,7 +95,7 @@ export function ReconciliationUploadDialog({ rows, maximumTrainerSize, onClose }
       {drafts.length > 1 && <TextField select label="Файл для перегляду" value={index} disabled={busy} onChange={event => setIndex(Number(event.target.value))}>
         {drafts.map((item, at) => <MenuItem key={item.row.id} value={at}>{item.form.file?.name} · {item.form.documentType === 'InteractiveTrainer'
           ? item.form.trainerGrades.map(grade => grade + ' клас').join(', ') || 'Клас не визначено'
-          : gradeLabel(schoolGrades.find(grade => grade === item.form.grade) ?? null)}
+          : gradeLabel(schoolGrades.find(grade => grade === item.form.grade) ?? (item.form.materialScope === 'general' ? null : 'unknown'))}
           {item.saved ? ' ✓' : item.error ? ' — перевірте дані' : ''}</MenuItem>)}
       </TextField>}
       <Typography sx={{ overflowWrap: 'anywhere' }}>{draft.row.local?.folder && draft.row.local.folder + '/'}{form.file?.name}</Typography>
@@ -115,10 +115,11 @@ export function ReconciliationUploadDialog({ rows, maximumTrainerSize, onClose }
         </TextField>
         <FormControlLabel label="Опубліковано" control={<Checkbox checked={form.trainerPublished} disabled={disabled}
           onChange={(_, checked) => edit({ trainerPublished: checked })} />} />
-      </> : <TextField select label="Клас матеріалу" value={form.grade ?? 'general'} disabled={disabled} onChange={event => {
-        const grade = event.target.value === 'general' ? null : Number(event.target.value);
-        edit({ grade, materialScope: grade === null ? 'general' : 'grade' });
+      </> : <TextField select label="Клас матеріалу" value={form.grade ?? (form.materialScope === 'general' ? 'general' : 'unset')} disabled={disabled} onChange={event => {
+        const grade = event.target.value === 'general' || event.target.value === 'unset' ? null : Number(event.target.value);
+        edit({ grade, materialScope: event.target.value === 'general' ? 'general' : 'grade' });
       }}>
+        <MenuItem value="unset" disabled>Оберіть клас</MenuItem>
         <MenuItem value="general">Загальні матеріали</MenuItem>
         {schoolGrades.map(grade => <MenuItem key={grade} value={grade}>{gradeLabel(grade)}</MenuItem>)}
       </TextField>}

@@ -132,6 +132,9 @@ public sealed class DocumentRepository(MathArchiveDbContext dbContext) : IDocume
             names.Contains(x.OriginalFileName.ToLower()) ||
             (x.ContentHash == null && sizes.Contains(x.FileSize)))).ToListAsync(ct);
 
+    public Task<Dictionary<Guid, Document>> GetArchiveDocumentsAsync(Guid[] ids, CancellationToken ct) =>
+        dbContext.Documents.AsNoTracking().Where(x => ids.Contains(x.Id)).ToDictionaryAsync(x => x.Id, ct);
+
     public async Task<IReadOnlyList<ReconciliationMaterial>> GetReconciliationScopeAsync(int?[] grades, CancellationToken ct)
     {
         var numbered = grades.OfType<int>().ToArray();
@@ -143,7 +146,7 @@ public sealed class DocumentRepository(MathArchiveDbContext dbContext) : IDocume
 
     private static IQueryable<ReconciliationMaterial> ProjectReconciliation(IQueryable<Document> query) =>
         query.AsNoTracking().OrderBy(x => x.Title).ThenBy(x => x.Id).Select(x => new ReconciliationMaterial(
-            x.Id, x.Title, x.OriginalFileName, x.FileSize, x.Grade, x.TrainerGrades, x.ContentHash, x.UpdatedAt));
+            x.Id, x.Title, x.OriginalFileName, x.FileSize, x.Grade, x.TrainerGrades, x.ContentHash, x.UpdatedAt, x.CreatedAt, x.Topic));
 
     public async Task<IReadOnlyList<HashBackfillItem>> GetUnhashedFilesAsync(Guid? after, int limit, CancellationToken ct)
     {

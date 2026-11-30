@@ -3,17 +3,17 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { createDocument, getTrainerLimits } from '../../api/documentsApi';
-import { compareLocalFiles, getReconciliationScope } from '../../api/reconciliationApi';
+import { createDocument, getTopics, getTrainerLimits } from '../../api/documentsApi';
+import { compareLocalFiles, downloadMissingArchive, getReconciliationScope } from '../../api/reconciliationApi';
 import { LocalReconciliationPage } from './LocalReconciliationPage';
 import { createHasher, type FileReference } from './localReconciliation';
 import type { DocumentDto } from '../../types/documents';
 
 vi.mock('../../api/documentsApi', () => ({
-  createDocument: vi.fn(), getTrainerLimits: vi.fn()
+  createDocument: vi.fn(), getTopics: vi.fn(), getTrainerLimits: vi.fn()
 }));
 vi.mock('../../api/reconciliationApi', () => ({
-  compareLocalFiles: vi.fn(), getReconciliationScope: vi.fn(), indexStoredFiles: vi.fn()
+  compareLocalFiles: vi.fn(), downloadMissingArchive: vi.fn(), getReconciliationScope: vi.fn(), indexStoredFiles: vi.fn()
 }));
 vi.mock('./localReconciliation', async importOriginal => ({
   ...await importOriginal<typeof import('./localReconciliation')>(), createHasher: vi.fn()
@@ -33,12 +33,17 @@ function renderPage() {
 async function selectFolder(files: File[]) {
   await waitFor(() => expect(screen.getByRole('button', { name: 'Вибрати папку' })).toBeEnabled());
   fireEvent.change(screen.getByLabelText('Локальна папка'), { target: { files } });
-  return screen.findByRole('button', { name: 'Почати звірку' });
+  return waitFor(() => {
+    const start = screen.getByRole('button', { name: 'Почати звірку' });
+    expect(start).toBeEnabled();
+    return start;
+  });
 }
 
 describe('local reconciliation', () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    vi.mocked(getTopics).mockResolvedValue(['Алгебра']);
     vi.mocked(getTrainerLimits).mockResolvedValue({ maximumFileSize: 1024 * 1024 });
     vi.mocked(compareLocalFiles).mockImplementation(async items => matching(items));
     vi.mocked(getReconciliationScope).mockResolvedValue([]);
@@ -57,7 +62,7 @@ describe('local reconciliation', () => {
     const payload = vi.mocked(compareLocalFiles).mock.calls[0][0];
     expect(payload.map(({ grade, fileName }) => [grade, fileName])).toEqual([[5, 'a.pdf'], [8, 'b.pdf']]);
     expect(Object.keys(payload[0]).sort()).toEqual(['fileName', 'grade', 'hash', 'id', 'size']);
-    expect(getReconciliationScope).not.toHaveBeenCalled();
+    expect(getReconciliationScope).toHaveBeenCalledWith([5, 6, 7, 8, 9, 10, 11, null], expect.any(AbortSignal));
 
     await user.click(screen.getByRole('checkbox', { name: 'Вибрати незавантажені файли на цій сторінці' }));
     await user.click(screen.getByRole('button', { name: 'Переглянути вибрані файли (2)' }));
@@ -80,20 +85,56 @@ describe('local reconciliation', () => {
     await waitFor(() => expect(compareLocalFiles).toHaveBeenCalledTimes(2));
   });
 
-  it('requests website-only rows only after confirming complete coverage for the detected class', async () => {
+  it('compares both directions across the real root structure, including a grade absent from the local file list', async () => {
     const user = userEvent.setup();
+    vi.mocked(getReconciliationScope).mockResolvedValue([
+      { id: '11', title: 'Одинадцятий', fileName: 'site.pdf', grade: 11, hash: 'S', trainerGrades: [], size: 1,
+        updatedAt: '', createdAt: '2026-01-02T12:00:00Z', topic: 'Алгебра' },
+      { id: 'image', title: 'Фото', fileName: 'renamed.jpg', grade: 6, hash: 'photo_123.jpg'.padEnd(64, '0'),
+        trainerGrades: [], size: 1, updatedAt: '', createdAt: '2026-01-02T12:00:00Z', topic: 'Алгебра' }
+    ]);
+    vi.mocked(compareLocalFiles).mockImplementation(async items => items.map((item, i) =>
+      i === 2 ? { ...matching([item])[0], status: 'matched' } : matching([item])[0]));
+    renderPage();
+    await user.click(await selectFolder([
+      fileAt('a.pdf', 'MathArchive files/5'), fileAt('b.pdf', 'MathArchive files/общее'),
+      fileAt('photo_123.jpg', 'MathArchive files'), fileAt('google0123456789abcdef.html', 'MathArchive files')
+    ]));
+    await screen.findByRole('button', { name: 'Немає на сайті · 2' });
+    expect(compareLocalFiles).toHaveBeenCalledWith([
+      expect.objectContaining({ grade: 5 }), expect.objectContaining({ grade: null }),
+      expect.objectContaining({ grade: null, gradeUnknown: true, fileName: 'photo_123.jpg' })
+    ], expect.any(AbortSignal));
+    expect(within(within(screen.getByRole('table', { name: 'Підсумки за класами' })).getByRole('row', { name: /11 клас/ })).getAllByRole('cell').map(cell => cell.textContent).slice(1))
+      .toEqual(['0', '1', '0', '0', '1', '0']);
+    await user.click(screen.getByRole('button', { name: 'Немає на комп’ютері · 1' }));
+    expect(screen.getByText('site.pdf')).toBeInTheDocument();
+    expect(screen.queryByText('renamed.jpg')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('checkbox', { name: 'Вибрати site.pdf' }));
+    await user.click(screen.getByRole('button', { name: 'Завантажити вибране ZIP (1)' }));
+    await user.click(screen.getByRole('button', { name: 'Завантажити все ZIP (1)' }));
+    expect(vi.mocked(downloadMissingArchive).mock.calls).toEqual([[['11']], [['11']]]);
+  });
+
+  it('automatically compares a single grade and restricts a chosen partial scope by website topic', async () => {
+    const user = userEvent.setup();
+    vi.mocked(getReconciliationScope).mockResolvedValue(['Алгебра', 'Геометрія'].map((topic, index) => ({
+      id: topic, title: topic, fileName: topic + '.pdf', grade: 7, hash: String(index), topic,
+      trainerGrades: [], size: 1, updatedAt: '', createdAt: '2026-01-02T12:00:00Z'
+    })));
     renderPage();
     const start = await selectFolder([fileAt('a.pdf', '7 клас/Алгебра')]);
     expect(screen.getByRole('combobox', { name: 'Обсяг звірки' })).toHaveTextContent('Один клас');
-    await user.click(screen.getByRole('checkbox', { name: '7 клас — вибрано повну добірку' }));
     await user.click(start);
-    await screen.findByRole('heading', { name: 'Результати звірки' });
+    await screen.findByRole('button', { name: 'Немає на комп’ютері · 2' });
     expect(getReconciliationScope).toHaveBeenCalledWith([7], expect.any(AbortSignal));
     await user.click(screen.getByRole('combobox', { name: 'Обсяг звірки' }));
-    await user.click(screen.getByRole('option', { name: 'Частина добірки' }));
+    await user.click(screen.getByRole('option', { name: 'Окрема тема' }));
+    await user.click(await screen.findByRole('combobox', { name: 'Тема на сайті' }));
+    await user.click(await screen.findByRole('option', { name: 'Алгебра' }));
     await user.click(screen.getByRole('button', { name: 'Почати звірку' }));
-    await screen.findByRole('heading', { name: 'Результати звірки' });
-    expect(getReconciliationScope).toHaveBeenCalledTimes(1);
+    expect(await screen.findByRole('button', { name: 'Немає на комп’ютері · 1' })).toBeInTheDocument();
+    expect(screen.queryByText('Геометрія.pdf')).not.toBeInTheDocument();
   });
 
   it('assigns nested unknown folders, excludes irrelevant folders, and reports unsupported files', async () => {
@@ -106,6 +147,7 @@ describe('local reconciliation', () => {
     ]);
     expect(screen.getByText(/Без класу: 2/)).toBeInTheDocument();
     expect(screen.getByText(/Непідтримувані файли \(1\)/)).toBeInTheDocument();
+    await user.click(screen.getByText('Додаткові налаштування звірки'));
     const chooseMapping = async (folder: string, mapping: string) => {
       const row = screen.getByText(folder).closest('tr')!;
       await user.click(within(row).getByRole('combobox', { name: 'Призначення папки' }));
@@ -124,7 +166,7 @@ describe('local reconciliation', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Вибрати папку' })).toBeEnabled());
     fireEvent.change(screen.getByLabelText('Локальна папка'), { target: { files: [] } });
     expect(await screen.findByText(/У вибраній папці немає файлів/)).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Почати звірку' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Почати звірку' })).toBeDisabled();
     expect(compareLocalFiles).not.toHaveBeenCalled();
   });
 
@@ -137,6 +179,7 @@ describe('local reconciliation', () => {
     await user.click(await selectFolder(files));
     expect(await screen.findByRole('button', { name: 'Дублікати · 105' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Потребують перевірки · 100' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Немає на комп’ютері · —' })).toBeInTheDocument();
     expect(vi.mocked(compareLocalFiles).mock.calls.map(([batch]) => batch.length)).toEqual([100, 100, 5]);
   });
 
@@ -151,6 +194,6 @@ describe('local reconciliation', () => {
     await user.click(screen.getByRole('button', { name: 'Скасувати' }));
     expect(await screen.findByText(/Звірку скасовано/)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Почати звірку' }));
-    expect(await screen.findByRole('button', { name: 'Не завантажені · 1' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Немає на сайті · 1' })).toBeInTheDocument();
   });
 });

@@ -41,6 +41,21 @@ public sealed class AdminLocalReconciliationController(LocalReconciliationServic
         return Ok(await service.GetScopeAsync(grades.Distinct().ToArray(), ct));
     }
 
+    [HttpPost("archive")]
+    [RequestSizeLimit(256 * 1024)]
+    public async Task<IActionResult> Archive(Guid[] documentIds, CancellationToken ct)
+    {
+        if (documentIds.Length is < 1 or > LocalReconciliationService.ArchiveFileLimit ||
+            documentIds.Any(id => id == Guid.Empty) || documentIds.Distinct().Count() != documentIds.Length)
+        {
+            ModelState.AddModelError(nameof(documentIds), "Виберіть від 1 до 5000 різних матеріалів.");
+            return ValidationProblem(ModelState);
+        }
+
+        var archive = await service.CreateArchiveAsync(documentIds, ct);
+        return File(archive, "application/zip", "MathArchive-missing.zip");
+    }
+
     [HttpPost("index")]
     [RequestSizeLimit(1024)]
     public async Task<ActionResult<HashBackfillResult>> Index([FromQuery] Guid? after, CancellationToken ct)
