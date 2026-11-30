@@ -1,14 +1,15 @@
 import { createTheme } from '@mui/material/styles';
+import { actionPalette, warningActionPalette } from '../actionPalette';
 
 // Scoped to admin routes, including their portaled dialogs and menus.
 export const adminTheme = createTheme({
   palette: {
-    primary: { main: '#F16A22', light: '#FFF0E8', dark: '#D95617', contrastText: '#FFFFFF' },
+    primary: actionPalette,
     secondary: { main: '#102F5B' },
     background: { default: '#F4F8FC', paper: '#FFFFFF' },
     text: { primary: '#102F5B', secondary: '#536A84' },
     divider: '#D6E1EC',
-    warning: { main: '#B76600' },
+    warning: warningActionPalette,
     error: { main: '#B42318' },
     success: { main: '#24754D' }
   },
@@ -32,7 +33,7 @@ export const adminTheme = createTheme({
           borderRadius: 999,
           minHeight: 44,
           paddingInline: 20,
-          '&:focus-visible': { outline: '3px solid rgba(241, 106, 34, 0.38)', outlineOffset: 3 }
+          '&:focus-visible': { outline: '3px solid #102F5B', outlineOffset: 3 }
         },
         containedPrimary: {
           boxShadow: '0 8px 20px rgba(241, 106, 34, 0.20)',

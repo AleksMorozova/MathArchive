@@ -355,7 +355,6 @@ a {
 .home-page {
   --home-navy: #102F5B;
   --home-orange: #F16A22;
-  --home-orange-dark: #D95617;
   --home-yellow: #FFC515;
   --home-border: #D6E1EC;
   max-width: 1280px !important;
@@ -467,21 +466,18 @@ a {
   min-width: min(100%, 300px);
   min-height: 54px;
   border-radius: 999px;
-  background: var(--home-orange);
-  color: #FFFFFF;
   box-shadow: 0 12px 24px rgba(217, 86, 23, 0.24);
   transition: transform 180ms ease, box-shadow 180ms ease, background-color 180ms ease;
 }
 
 .home-page .home-cta:hover,
 .home-page .home-cta:focus-visible {
-  background: var(--home-orange-dark);
   box-shadow: 0 17px 30px rgba(217, 86, 23, 0.32);
   transform: translateY(-2px);
 }
 
 .home-page .home-cta:focus-visible {
-  outline: 3px solid rgba(241, 106, 34, 0.40);
+  outline: 3px solid var(--home-navy);
   outline-offset: 3px;
 }
 
@@ -673,7 +669,6 @@ a {
 .public-main-content:not(.home-route) {
   --public-navy: #102F5B;
   --public-orange: #F16A22;
-  --public-orange-dark: #D95617;
   --public-border: #D6E1EC;
 }
 
@@ -746,22 +741,18 @@ a {
   color: var(--public-navy);
 }
 
-.public-main-content:not(.home-route) .MuiButton-contained {
+.public-main-content:not(.home-route) .MuiButton-contained:not(.Mui-disabled) {
   border-radius: 999px;
-  background: var(--public-orange);
-  color: #FFFFFF;
   box-shadow: 0 10px 22px rgba(217, 86, 23, 0.22);
 }
 
-.public-main-content:not(.home-route) .MuiButton-contained:hover,
-.public-main-content:not(.home-route) .MuiButton-contained:focus-visible {
-  background: var(--public-orange-dark);
+.public-main-content:not(.home-route) .MuiButton-contained:not(.Mui-disabled):is(:hover, :focus-visible) {
   box-shadow: 0 14px 28px rgba(217, 86, 23, 0.30);
 }
 
 .public-main-content:not(.home-route) .MuiButton-root:focus-visible,
 .public-main-content:not(.home-route) a:focus-visible {
-  outline: 3px solid rgba(241, 106, 34, 0.38);
+  outline: 3px solid var(--public-navy);
   outline-offset: 3px;
 }
 
@@ -1367,15 +1358,6 @@ a {
 
 .MuiPagination-ul .MuiPaginationItem-root {
   border-radius: 16px;
-}
-
-.MuiPagination-ul .MuiPaginationItem-root.Mui-selected {
-  color: #FFFFFF;
-  background: #F16A22;
-}
-
-.MuiPagination-ul .MuiPaginationItem-root.Mui-selected:hover {
-  background: #D95617;
 }
 
 .admin-shell .MuiLinearProgress-bar,
@@ -2381,5 +2363,43 @@ span.ambient-pi { font-size: 190px; left: -40px; top: 58%; }
 .grade-filter-menu .MuiMenuItem-root.Mui-selected { background: rgba(232,174,24,.18); color: #082B5C; }
 .grade-filter-menu .MuiMenuItem-root.Mui-selected:hover { background: rgba(232,174,24,.26); }
 .page-shell .filters-bar .grade-selector .MuiOutlinedInput-root { background: #FFFEFA; }
+
+.skip-to-content {
+  position: fixed;
+  inset: 8px auto auto 8px;
+  z-index: 1200;
+  padding: 10px 16px;
+  border-radius: 8px;
+  color: #fff;
+  background: #102f5b;
+  transform: translateY(calc(-100% - 12px));
+}
+
+.skip-to-content:focus { transform: none; }
+#public-main { scroll-margin-top: 72px; }
+.footer-with-assistant { padding-bottom: calc(88px + env(safe-area-inset-bottom)); }
+
+.material-opening { min-width: 0; overflow-wrap: anywhere; }
+.material-opening .MuiChip-root { max-width: 100%; height: auto; min-height: 32px; }
+.material-opening .MuiChip-label { white-space: normal; padding-block: 4px; }
+.admin-materials .filters-bar { flex-wrap: wrap; }
+.admin-materials .admin-table td { overflow-wrap: anywhere; }
+
+@media (max-width: 760px) {
+  .public-assistant-launcher.MuiFab-root { display: none; }
+  .footer-with-assistant { padding-bottom: 24px; }
+  .material-detail-page.page-section { padding-top: 20px; }
+  .material-detail-page .material-breadcrumbs { display: none; }
+  .material-detail-page .material-opening { padding: 18px; }
+  .material-opening h1 { font-size: clamp(1.65rem, 6vw, 2.2rem); line-height: 1.2; }
+  .material-file-actions .MuiButton-root { max-width: 100%; }
+}
+
+@media (max-width: 900px) {
+  .admin-materials .filters-bar .MuiTextField-root { width: 100%; min-width: 0; }
+  .admin-material-secondary details { max-width: 100%; }
+  .admin-material-secondary details[open] { width: 100%; }
+  .admin-material-secondary summary { cursor: pointer; padding: 10px 4px; font-weight: 700; }
+}
 .page-shell .grade-selector .MuiOutlinedInput-root.Mui-focused .MuiOutlinedInput-notchedOutline { border-color: #E8AE18; }
 .page-shell .grade-selector .MuiOutlinedInput-root.Mui-focused { box-shadow: 0 0 0 3px rgba(232,174,24,.12); }

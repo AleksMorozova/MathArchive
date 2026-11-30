@@ -16,7 +16,10 @@
   .admin-test-question-card .MuiCardContent-root { padding: 14px; }
   .admin-test-option-row { flex-wrap: wrap; }
   .admin-test-option-row > .MuiStack-root { order: 1; flex-basis: 100%; }
-  .admin-test-editor-actions { gap: 8px!important; }
-  .admin-test-editor-actions > .MuiButton-root { flex: 1 1 auto; }
+}
+@media(max-width:900px) {
+  .admin-test-editor-actions { gap: 4px!important; padding-block: 4px!important; }
+  .admin-test-editor-actions > .MuiButton-root { padding-inline: 8px; }
+  .admin-test-editor :is(input, textarea, math-field, button, [role="combobox"]) { scroll-margin-bottom: 70px; }
 }
 .admin-test-editor > fieldset { min-inline-size: 0; }

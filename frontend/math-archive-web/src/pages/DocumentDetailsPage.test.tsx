@@ -26,6 +26,20 @@ vi.mock('../api/documentsApi', async () => {
 const useDocumentMock = vi.mocked(useDocument);
 
 describe('DocumentDetailsPage', () => {
+  it('shows the complete long title once and places its download before secondary information for a direct link', () => {
+    const title = 'Додавання і віднімання дробів з різними знаменниками. Самостійна робота для тематичного оцінювання';
+    const description = 'Зведіть дроби до спільного знаменника.';
+    useDocumentMock.mockReturnValue({ isLoading: false, isError: false, data: { ...createDocument(), title, description } } as ReturnType<typeof useDocument>);
+    render(<MemoryRouter initialEntries={['/materials/document-id']}><Routes>
+      <Route path="/materials/:id" element={<DocumentDetailsPage />} />
+    </Routes></MemoryRouter>);
+    expect(screen.getByRole('heading', { level: 1, name: title })).toBeVisible();
+    expect(screen.getAllByText(title)).toHaveLength(1);
+    expect(screen.getByRole('navigation', { name: 'Шлях до матеріалу' })).toBeInTheDocument();
+    const download = screen.getByRole('button', { name: 'Завантажити файл' });
+    expect(download.compareDocumentPosition(screen.getByText(description)) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Назад до матеріалів' })).toHaveAttribute('href', '/materials');
+  });
   it.each(['card', 'details'] as const)('shows download confirmation only after the %s download resolves', async (location) => {
     let complete!: () => void;
     vi.mocked(downloadDocument).mockReturnValue(new Promise<void>(resolve => { complete = resolve; }));
@@ -141,7 +155,7 @@ describe('DocumentDetailsPage', () => {
     expect(screen.queryByText(/Формат:/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Розмір файлу:/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Кількість завантажень:/)).not.toBeInTheDocument();
-    expect(screen.getByRole('navigation', { name: 'Breadcrumb' })).toBeInTheDocument();
+    expect(screen.getByRole('navigation', { name: 'Шлях до матеріалу' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Головна' })).toHaveAttribute('href', '/');
     expect(screen.getByRole('link', { name: 'Матеріали' })).toHaveAttribute('href', '/materials');
     expect(screen.queryByText('Автор навчального матеріалу:')).not.toBeInTheDocument();

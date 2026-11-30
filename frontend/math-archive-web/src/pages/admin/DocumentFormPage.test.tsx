@@ -148,6 +148,8 @@ describe('DocumentFormPage', () => {
 
     expect(await screen.findByText('Не вдалося зберегти матеріал.')).toBeInTheDocument();
     expect(screen.getByText('criteria.pdf')).toBeInTheDocument();
+    expect(screen.getByLabelText('Назва')).toHaveValue('Критерії оцінювання');
+    expect(screen.getByLabelText('Тема')).toHaveValue('Оцінювання');
     expect(screen.getByRole('button', { name: 'Повторити' })).toBeInTheDocument();
   });
 

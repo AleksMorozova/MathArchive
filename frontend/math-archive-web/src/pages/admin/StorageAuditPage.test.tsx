@@ -21,7 +21,7 @@ describe('StorageAuditPage', () => {
 
     expect(await screen.findByText('lost.pdf')).toBeInTheDocument();
     expect(screen.getByText('orphan.pdf')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: /Очистити 1 осиротілих файлів/ }));
+    await user.click(screen.getByRole('button', { name: 'Видалити файли без прив’язки (1)' }));
     expect(cleanupOrphanedFiles).not.toHaveBeenCalled();
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Очистити' }));
 
@@ -35,7 +35,7 @@ describe('StorageAuditPage', () => {
     vi.mocked(cleanupOrphanedFiles).mockReturnValue(new Promise(() => undefined));
     renderPage();
     await screen.findByText('orphan.pdf');
-    await user.click(screen.getByRole('button', { name: /Очистити 1 осиротілих файлів/ }));
+    await user.click(screen.getByRole('button', { name: 'Видалити файли без прив’язки (1)' }));
     await user.dblClick(within(screen.getByRole('dialog')).getByRole('button', { name: 'Очистити' }));
     await waitFor(() => expect(cleanupOrphanedFiles).toHaveBeenCalledTimes(1));
     expect(within(screen.getByRole('dialog')).getByRole('button', { name: 'Очищаємо…' })).toBeDisabled();
