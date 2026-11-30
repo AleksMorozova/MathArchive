@@ -82,7 +82,7 @@ describe('FiltersBar', () => {
       />
     );
 
-    fireEvent.change(screen.getByLabelText('Пошук за темою'), { target: { value: 'геом' } });
+    fireEvent.change(screen.getByLabelText('Пошук за назвою або темою'), { target: { value: 'геом' } });
 
     expect(screen.queryByLabelText('Тема')).not.toBeInTheDocument();
     expect(onChange).toHaveBeenLastCalledWith({ topic: 'геом' });

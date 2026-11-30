@@ -9,6 +9,7 @@ import { ScrollToTop } from '../components/ScrollToTop';
 import { MathBackground } from '../components/MathBackground';
 import { AssistantSessionProvider, useAssistantSession } from '../components/assistant/AssistantSession';
 import { AssistantWidget } from '../components/assistant/AssistantWidget';
+import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutline';
 
 const links = [
   { to: '/', label: 'Головна' },
@@ -39,6 +40,13 @@ function PublicLayoutContent() {
 
   return (
     <Box className="page-shell">
+      <a className="skip-to-content" href="#public-main" onClick={event => {
+        const main = document.getElementById('public-main');
+        if (!main) return;
+        event.preventDefault();
+        main.focus();
+        main.scrollIntoView?.({ block: 'start' });
+      }}>Перейти до вмісту</a>
       <AppBar position="sticky" elevation={0} color="inherit" className="public-header">
         <Container maxWidth="lg">
           <Toolbar disableGutters className="header-toolbar">
@@ -58,13 +66,16 @@ function PublicLayoutContent() {
         <ScrollProgress />
       </AppBar>
       <Drawer anchor="right" open={open} onClose={() => setOpen(false)} className="public-navigation-drawer">
-        <Box sx={{ width: 260, p: 2 }}>{navigation}</Box>
+        <Box sx={{ width: 260, p: 2 }}>
+          {navigation}
+          {available && <Button component={NavLink} to="/assistant" startIcon={<ChatBubbleOutlineIcon />} fullWidth onClick={() => setOpen(false)}>AI-помічник</Button>}
+        </Box>
       </Drawer>
-      <Box component="main" className={`main-content public-main-content${location.pathname === '/' ? ' home-route' : ''}`}>
+      <Box component="main" id="public-main" tabIndex={-1} className={`main-content public-main-content${location.pathname === '/' ? ' home-route' : ''}`}>
         <MathBackground variant={mathBackgroundVariant} />
         <Outlet />
       </Box>
-      <Box component="footer" className="footer" sx={available ? { pb: 'calc(88px + env(safe-area-inset-bottom))' } : undefined}>
+      <Box component="footer" className={`footer${available ? ' footer-with-assistant' : ''}`}>
         <Container maxWidth="lg">
           <Typography variant="body2">MathArchive · Навчальні матеріали з математики</Typography>
         </Container>

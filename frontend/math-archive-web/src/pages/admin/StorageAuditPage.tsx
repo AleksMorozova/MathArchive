@@ -59,7 +59,7 @@ export function StorageAuditPage() {
             : `Знайдено проблем: ${report.missingFiles.length + report.orphanedFiles.length + report.sizeMismatches.length}.`}
         </Alert>
         <Stack direction={{ xs: 'column', md: 'row' }} gap={2}>
-          <Metric label="Матеріалів у БД" value={report.referencedFileCount} />
+          <Metric label="Записи матеріалів" value={report.referencedFileCount} />
           <Metric label="Файлів на диску" value={report.storedFileCount} />
           <Metric label="Обсяг сховища" value={formatFileSize(report.storedBytes)} />
           <Metric label="Можна звільнити" value={formatFileSize(report.reclaimableBytes)} />
@@ -70,16 +70,16 @@ export function StorageAuditPage() {
         <IssueSection title="Невідповідність розміру" count={report.sizeMismatches.length} severity="error"
           help="Фактичний розмір файлу відрізняється від збереженого в базі. Це може свідчити про пошкодження."
           rows={report.sizeMismatches.map(item => ({ key: item.documentId, primary: item.title, secondary: `${item.storedFileName}: очікується ${formatFileSize(item.expectedFileSize)}, фактично ${formatFileSize(item.actualFileSize)}` }))} />
-        <IssueSection title="Осиротілі файли" count={report.orphanedFiles.length} severity="warning"
-          help="Файли не використовуються жодним матеріалом. Їх можна безпечно видалити після перевірки списку."
+        <IssueSection title="Файли без прив’язки до матеріалу" count={report.orphanedFiles.length} severity="warning"
+          help="Перед видаленням перевірте список і дочекайтеся завершення завантажень."
           rows={report.orphanedFiles.map(item => ({ key: item.storedFileName, primary: item.storedFileName, secondary: `${formatFileSize(item.fileSize)} · ${new Date(item.lastModifiedAt).toLocaleString('uk-UA')}` }))} />
         {report.orphanedFiles.length > 0 && <Button color="warning" variant="contained" startIcon={<CleaningServicesIcon />} onClick={() => setConfirmOpen(true)}>
-          Очистити {report.orphanedFiles.length} осиротілих файлів
+          Видалити файли без прив’язки ({report.orphanedFiles.length})
         </Button>}
       </>}
       <Dialog open={confirmOpen} onClose={cleanup.isPending ? undefined : () => setConfirmOpen(false)}>
-        <DialogTitle>Очистити осиротілі файли?</DialogTitle>
-        <DialogContent><Typography>Файли без посилань у базі будуть остаточно видалені. Матеріали з відсутніми або пошкодженими файлами не зміняться.</Typography></DialogContent>
+        <DialogTitle>Видалити файли без прив’язки?</DialogTitle>
+        <DialogContent><Typography>Файли, не прив’язані до матеріалів, буде остаточно видалено. Матеріали з відсутніми або пошкодженими файлами не зміняться.</Typography></DialogContent>
         <DialogActions>
           <Button disabled={cleanup.isPending} onClick={() => setConfirmOpen(false)}>Скасувати</Button>
           <Button color="warning" variant="contained" disabled={cleanup.isPending} onClick={() => cleanup.mutate()}>

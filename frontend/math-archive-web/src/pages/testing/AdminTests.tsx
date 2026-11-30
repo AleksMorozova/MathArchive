@@ -23,6 +23,7 @@ import {
   Stack,
   TextField,
   Typography,
+  useMediaQuery,
 } from "@mui/material";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
@@ -430,9 +431,16 @@ function TestEditor() {
       save.mutate({ d, publish });
     }, (errors: FieldErrors<TestDefinition>) => { const first = firstEditorError(errors); if (first) revealError(first.path, first.message); })();
   };
+  const compactActions = useMediaQuery("(max-width:900px)");
   if (id && query.isPending) return <LoadingState />;
   if (query.isError)
     return <ErrorState message={getApiErrorMessage(query.error)} />;
+  const secondaryActions = (
+    <>
+      <Button disabled={disabled} onClick={() => setPreview(true)}>Переглянути як учень</Button>
+      <Button component={Link} to="/admin/tests">До списку</Button>
+    </>
+  );
   return (
     <Stack
       gap={3}
@@ -449,6 +457,7 @@ function TestEditor() {
         <Box sx={{ minWidth: 0 }}><Typography variant="h4">{id ? "Редагування тесту" : "Новий тест"}</Typography><Typography className="admin-test-editor-title">{values.title || "Без назви"}</Typography></Box>
         <Chip label={statusLabels[query.data?.status ?? "Draft"]} variant="outlined" />
       </Stack>
+      {compactActions && <Stack direction="row" flexWrap="wrap" gap={0.5}>{secondaryActions}</Stack>}
       <Tabs className="admin-test-editor-tabs" value={tab} onChange={(_, value: string) => selectTab(value)} variant="fullWidth" aria-label="Розділи редактора тесту">
         <Tab id="test-editor-settings-tab" aria-controls="test-editor-settings" value="settings" label={<span>Налаштування{Object.keys(form.formState.errors).some(key => key !== "questions") && <span aria-label="Є помилки" className="admin-test-tab-error"> ●</span>}</span>} />
         <Tab id="test-editor-questions-tab" aria-controls="test-editor-questions" value="questions" label={<span>Питання ({fields.length}){form.formState.errors.questions && <span aria-label="Є помилки" className="admin-test-tab-error"> ●</span>}</span>} />
@@ -933,12 +942,7 @@ function TestEditor() {
         >
           Зберегти й опублікувати
         </Button>
-        <Button disabled={disabled} onClick={() => setPreview(true)}>
-          Переглянути як учень
-        </Button>
-        <Button component={Link} to="/admin/tests">
-          До списку
-        </Button>
+        {!compactActions && secondaryActions}
       </Stack>
       <Dialog open={blocker.state === "blocked"} onClose={() => blocker.reset?.()}><DialogTitle>Вийти без збереження?</DialogTitle><DialogContent>Незбережені зміни тесту буде втрачено. Поверніться до редактора, щоб зберегти їх.{disabled && " Збереження або завантаження зображення ще триває."}</DialogContent><DialogActions><Button onClick={() => blocker.reset?.()}>Залишитися</Button><Button color="warning" onClick={() => blocker.proceed?.()}>Вийти</Button></DialogActions></Dialog>
       <Dialog open={remove !== null} onClose={() => setRemove(null)}>

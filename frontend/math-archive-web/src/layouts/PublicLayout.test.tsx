@@ -19,6 +19,17 @@ function renderLayout() {
 }
 describe('public assistant chat', () => {
   beforeEach(() => { vi.clearAllMocks(); vi.mocked(getAssistantStatus).mockResolvedValue({ enabled: true, maxPromptLength: 2000 }); });
+  it('takes keyboard users straight to content and offers the assistant in the menu', async () => {
+    const user = userEvent.setup();
+    renderLayout();
+    await user.tab();
+    expect(screen.getByRole('link', { name: 'Перейти до вмісту' })).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(document.getElementById('public-main')).toHaveFocus();
+    await screen.findByRole('button', { name: 'AI-помічник' });
+    await user.click(screen.getByRole('button', { name: 'Відкрити меню' }));
+    expect(await screen.findByRole('link', { name: 'AI-помічник' })).toHaveAttribute('href', '/assistant');
+  });
   it('removes Assistant from navigation and shows an enabled, labelled floating launcher', async () => {
     renderLayout();
     const nav = screen.getByRole('navigation', { name: 'Основна навігація' });

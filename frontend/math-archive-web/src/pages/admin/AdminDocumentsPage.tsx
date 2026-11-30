@@ -12,7 +12,7 @@ import { Link, useLocation } from 'react-router-dom';
 import { getApiErrorMessage } from '../../api/apiErrors';
 import { deleteDocument } from '../../api/documentsApi';
 import { queryKeys } from '../../api/queryKeys';
-import { FiltersBar } from '../../components/FiltersBar';
+import { CreatedDateFields, FiltersBar } from '../../components/FiltersBar';
 import { EmptyState, ErrorState, LoadingState } from '../../components/StateView';
 import { documentTypeLabels } from '../../constants/documentTypes';
 import { useDocuments } from '../../hooks/useDocuments';
@@ -48,8 +48,10 @@ export function AdminDocumentsPage() {
   const [deleteTarget, setDeleteTarget] = useState<DocumentDto | null>(null);
   const [qrTarget, setQrTarget] = useState<DocumentDto | null>(null);
   const [message, setMessage] = useState((location.state as { message?: string } | null)?.message ?? '');
-  const isMobile = useMediaQuery('(max-width:760px)');
+  const isMobile = useMediaQuery('(max-width:900px)');
+  const needsCards = useMediaQuery('(max-width:1100px)');
   const queryClient = useQueryClient();
+  const hasDateFilter = Boolean(filters.createdFrom || filters.createdTo);
   const hasInvalidDateRange = Boolean(filters.createdFrom && filters.createdTo && filters.createdFrom > filters.createdTo);
   const documents = useDocuments(filters, !hasInvalidDateRange);
   const deleteMutation = useMutation({
@@ -67,39 +69,43 @@ export function AdminDocumentsPage() {
 
   const updateFilters = (next: Partial<DocumentFilters>) => setFilters((current) => ({ ...current, ...next, page: next.page ?? 1 }));
 
+  const datePresets = (
+    <Stack direction="row" flexWrap="wrap" gap={1} alignItems="center">
+      {!isMobile && <Typography color="text.secondary">Дата додавання:</Typography>}
+      <Button
+        variant={isDatePresetActive(filters, 1) ? 'contained' : 'outlined'}
+        onClick={() => updateFilters(datePreset(1))}
+      >
+        Сьогодні
+      </Button>
+      <Button
+        variant={isDatePresetActive(filters, 7) ? 'contained' : 'outlined'}
+        onClick={() => updateFilters(datePreset(7))}
+      >
+        Останні 7 днів
+      </Button>
+      <Button
+        onClick={() => updateFilters({ createdFrom: '', createdTo: '' })}
+        disabled={!hasDateFilter}
+      >
+        Очистити дати
+      </Button>
+    </Stack>
+  );
+
   return (
-    <Stack gap={3}>
-      <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" gap={2}>
-        <Typography variant="h3">Матеріали</Typography>
-        <Stack direction={{ xs: 'column', sm: 'row' }} gap={1}>
-          <Button component={Link} to="/admin/materials/order" startIcon={<SwapVertIcon />} variant="outlined">Змінити порядок</Button>
+    <Stack className="admin-materials" gap={isMobile ? 1.5 : 3}>
+      <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" gap={isMobile ? 1 : 2}>
+        <Typography component="h1" variant={isMobile ? 'h4' : 'h3'}>Матеріали</Typography>
+        <Stack direction="row" flexWrap="wrap" gap={1}>
+          {!isMobile && <Button component={Link} to="/admin/materials/order" startIcon={<SwapVertIcon />} variant="outlined">Змінити порядок</Button>}
           <Button component={Link} to="/admin/documents/new" startIcon={<AddIcon />} variant="contained">Додати матеріал</Button>
-          <Button component={Link} to="/admin/documents/ai" startIcon={<AutoAwesomeIcon />} variant="outlined">Додати з AI</Button>
+          {!isMobile && <Button component={Link} to="/admin/documents/ai" startIcon={<AutoAwesomeIcon />} variant="outlined">Додати з AI</Button>}
         </Stack>
       </Stack>
       {message && <Box className="success-message">{message}</Box>}
       {deleteMutation.isError && <Box className="error-message">{getApiErrorMessage(deleteMutation.error, 'Не вдалося видалити матеріал.')}</Box>}
-      <Stack direction={{ xs: 'column', sm: 'row' }} gap={1} alignItems={{ sm: 'center' }}>
-        <Typography color="text.secondary">Дата додавання:</Typography>
-        <Button
-          variant={isDatePresetActive(filters, 1) ? 'contained' : 'outlined'}
-          onClick={() => updateFilters(datePreset(1))}
-        >
-          Сьогодні
-        </Button>
-        <Button
-          variant={isDatePresetActive(filters, 7) ? 'contained' : 'outlined'}
-          onClick={() => updateFilters(datePreset(7))}
-        >
-          Останні 7 днів
-        </Button>
-        <Button
-          onClick={() => updateFilters({ createdFrom: '', createdTo: '' })}
-          disabled={!filters.createdFrom && !filters.createdTo}
-        >
-          Очистити дати
-        </Button>
-      </Stack>
+      {!isMobile && datePresets}
       <FiltersBar
         filters={filters}
         topics={[]}
@@ -107,8 +113,27 @@ export function AdminDocumentsPage() {
         onClear={() => setFilters(initialFilters)}
         showTopic={false}
         showDocumentType={false}
-        showCreatedDate
+        showCreatedDate={!isMobile}
+        compact={isMobile}
       />
+      {isMobile && (
+        <Stack direction="row" gap={1} flexWrap="wrap" className="admin-material-secondary">
+          <details>
+            <summary>Дата додавання{hasDateFilter ? ' · вибрано' : ''}</summary>
+            {datePresets}
+            <Stack direction="row" gap={1} mt={1} sx={{ '& > *': { minWidth: 0, flex: 1 } }}>
+              <CreatedDateFields filters={filters} onChange={updateFilters} />
+            </Stack>
+          </details>
+          <details>
+            <summary>Інші дії</summary>
+            <Stack gap={1} alignItems="flex-start">
+              <Button component={Link} to="/admin/materials/order" startIcon={<SwapVertIcon />}>Змінити порядок</Button>
+              <Button component={Link} to="/admin/documents/ai" startIcon={<AutoAwesomeIcon />}>Додати з AI</Button>
+            </Stack>
+          </details>
+        </Stack>
+      )}
       {hasInvalidDateRange && <Box className="error-message" role="alert">Дата «До» не може бути раніше за дату «Від».</Box>}
       {documents.isLoading && <LoadingState />}
       {documents.isError && <ErrorState message={getApiErrorMessage(documents.error)} />}
@@ -116,7 +141,7 @@ export function AdminDocumentsPage() {
       {documents.data && documents.data.items.length === 0 && <EmptyState />}
       {documents.data && documents.data.items.length > 0 && (
         <>
-          {isMobile ? (
+          {isMobile || needsCards ? (
             <Stack gap={2}>
               {documents.data.items.map((document) => <AdminCard key={document.id} document={document} onDelete={setDeleteTarget} onQr={setQrTarget} />)}
             </Stack>
@@ -194,8 +219,8 @@ function AdminCard({ document, onDelete, onQr }: MaterialActionProps) {
     <Card>
       <CardContent>
         <Stack gap={1}>
-          <Typography variant="h6">{document.title}</Typography>
-          <Typography color="text.secondary">{formatGradeLabel(document.grade, document.trainerGrades)} · {document.topic} · {documentTypeLabels[document.documentType]}</Typography>
+          <Typography variant="h6" sx={{ overflowWrap: 'anywhere' }}>{document.title}</Typography>
+          <Typography color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>{formatGradeLabel(document.grade, document.trainerGrades)} · {document.topic} · {documentTypeLabels[document.documentType]}</Typography>
           <Actions document={document} onDelete={onDelete} onQr={onQr} />
         </Stack>
       </CardContent>

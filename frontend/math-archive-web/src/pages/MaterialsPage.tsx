@@ -32,7 +32,9 @@ export function MaterialsPage() {
   }), [classFilter, topicFilter, trainerFilter]);
 
   const documents = useInfiniteDocuments(filters);
-  const visibleData = useMotionResults(documents.data);
+  const nextPageFailed = documents.isFetchNextPageError;
+  const animatedData = useMotionResults(documents.data);
+  const visibleData = documents.isError ? documents.data : animatedData;
   const loadMoreRef = useRef<HTMLDivElement | null>(null);
   const loadedDocuments = useMemo(
     () => visibleData?.pages.flatMap((page) => page.items) ?? [],
@@ -87,14 +89,14 @@ export function MaterialsPage() {
 
   useEffect(() => {
     const node = loadMoreRef.current;
-    if (!node || !documents.hasNextPage || visibleData !== documents.data) {
+    if (!node || !documents.hasNextPage || nextPageFailed || visibleData !== documents.data) {
       return;
     }
 
     const observer = new IntersectionObserver(
       (entries) => {
-        if (entries.some((entry) => entry.isIntersecting) && documents.hasNextPage && !documents.isFetchingNextPage) {
-          void documents.fetchNextPage();
+        if (!documents.isFetching && !documents.isFetchingNextPage && entries.some((entry) => entry.isIntersecting)) {
+          void documents.fetchNextPage({ cancelRefetch: false });
         }
       },
       { rootMargin: '360px 0px' }
@@ -103,7 +105,14 @@ export function MaterialsPage() {
     observer.observe(node);
 
     return () => observer.disconnect();
-  }, [visibleData, documents.data, documents.fetchNextPage, documents.hasNextPage, documents.isFetchingNextPage]);
+  }, [visibleData, documents.data, documents.fetchNextPage, documents.hasNextPage, documents.isFetching, documents.isFetchingNextPage, nextPageFailed]);
+
+  const retryButton = (nextPage: boolean) => (
+    <Button disabled={documents.isFetching} onClick={() => {
+      if (nextPage) void documents.fetchNextPage({ cancelRefetch: false });
+      else void documents.refetch({ cancelRefetch: false });
+    }}>Спробувати ще раз</Button>
+  );
 
   return (
     <Container maxWidth="lg" className="page-section materials-page">
@@ -151,7 +160,12 @@ export function MaterialsPage() {
             ))}
           </Grid>
         )}
-        {documents.isError && <ErrorState message={getApiErrorMessage(documents.error)} />}
+        {documents.isError && !nextPageFailed && (
+          <ErrorState message={getApiErrorMessage(documents.error, 'Перевірте підключення до інтернету й спробуйте ще раз.')} action={retryButton(false)} />
+        )}
+        {documents.isFetching && (documents.isLoading || documents.isFetchingNextPage || documents.isError) && (
+          <Typography role="status" className="visually-hidden">Завантажуємо матеріали…</Typography>
+        )}
         <Typography color="text.secondary" className="materials-count" sx={{ display: visibleData ? undefined : 'none' }}>
           Знайдено матеріалів: <AnimatedCounter value={visibleData ? totalCount : undefined} />
         </Typography>
@@ -170,6 +184,7 @@ export function MaterialsPage() {
                 ))}
               </Grid>
             {loadedDocuments.length === 0 && <EmptyState />}
+            {nextPageFailed && <ErrorState title="Не вдалося завантажити наступні матеріали" message="Уже завантажені матеріали доступні вище." action={retryButton(true)} />}
             <Box ref={loadMoreRef} sx={{ minHeight: 1 }} aria-hidden="true" />
             {!documents.hasNextPage && loadedDocuments.length > 0 && (
               <Typography color="text.secondary" textAlign="center">Усі матеріали завантажено</Typography>

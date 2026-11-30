@@ -3,15 +3,16 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { App } from './App';
+import { actionPalette, warningActionPalette } from './actionPalette';
 import './styles.css';
 
 const theme = createTheme({
   palette: {
     background: { default: '#F4F8FC', paper: '#FFFFFF' },
-    primary: { main: '#F16A22', dark: '#D95617', light: '#FFF0E8', contrastText: '#FFFFFF' },
+    primary: actionPalette,
     secondary: { main: '#102F5B', dark: '#0A2345', light: '#EAF0F7', contrastText: '#FFFFFF' },
     success: { main: '#24754D' },
-    warning: { main: '#B76600' },
+    warning: warningActionPalette,
     error: { main: '#B42318' },
     text: { primary: '#102F5B', secondary: '#536A84' },
     divider: '#D6E1EC'
@@ -44,7 +45,6 @@ const theme = createTheme({
         contained: {
           boxShadow: '0 10px 24px rgba(241, 106, 34, 0.20)',
           '&:hover': {
-            backgroundColor: '#D95617',
             boxShadow: '0 14px 30px rgba(217, 86, 23, 0.28)',
             transform: 'translateY(-1px)'
           }

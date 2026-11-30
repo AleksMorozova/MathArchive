@@ -129,6 +129,27 @@ it("keeps both tabs' unsaved values, question IDs and count alive without warnin
   await userEvent.click(screen.getByRole("button", { name: /^Зберегти$/ })); await waitFor(() => expect(testingApi.save).toHaveBeenCalled());
   const [id, definition] = vi.mocked(testingApi.save).mock.calls[0]; expect(id).toBe("id"); expect(definition.title).toBe("Незбережена назва"); expect(definition.questions[0]).toMatchObject({ id: validQuestion.id, text: "Змінене питання" }); expect(testingApi.save).toHaveBeenCalledOnce();
 });
+it("keeps a mobile draft intact when switching sections and saves without publishing", async () => {
+  const originalMatchMedia = window.matchMedia;
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: query === "(max-width:900px)", addEventListener: vi.fn(), removeEventListener: vi.fn()
+  }));
+  try {
+    mount("/admin/tests/new");
+    await userEvent.type(screen.getByLabelText("Назва"), "Мобільна чернетка");
+    await userEvent.click(screen.getByRole("tab", { name: /^Питання/ }));
+    await userEvent.click(screen.getByRole("tab", { name: "Налаштування" }));
+    expect(screen.getByLabelText("Назва")).toHaveValue("Мобільна чернетка");
+    expect(screen.getByRole("button", { name: "Переглянути як учень" })).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Зберегти" }));
+    await waitFor(() => expect(testingApi.save).toHaveBeenCalledExactlyOnceWith(
+      undefined, expect.objectContaining({ title: "Мобільна чернетка" }), false
+    ));
+  } finally {
+    vi.stubGlobal("matchMedia", originalMatchMedia);
+  }
+});
+
 it("confirms external navigation and browser reload when dirty, but does not block saved navigation", async () => {
   mount("/admin/tests/new"); fireEvent.change(screen.getByLabelText("Назва"), { target: { value: "Чернетка для збереження" } });
   const unload = new Event("beforeunload", { cancelable: true }); window.dispatchEvent(unload); expect(unload.defaultPrevented).toBe(true);

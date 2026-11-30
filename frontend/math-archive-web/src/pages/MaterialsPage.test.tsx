@@ -63,7 +63,7 @@ describe('MaterialsPage', () => {
       topic: '',
       documentType: ''
     }));
-    expect(screen.getByLabelText('Пошук за темою')).toHaveValue('Алгебра');
+    expect(screen.getByLabelText('Пошук за назвою або темою')).toHaveValue('Алгебра');
     expect(screen.queryByLabelText('Тема')).not.toBeInTheDocument();
     expect(screen.queryByLabelText('Тип матеріалу')).not.toBeInTheDocument();
   });
@@ -105,7 +105,7 @@ describe('MaterialsPage', () => {
   it('debounces topic text changes and preserves selected class', async () => {
     renderMaterialsPage('/materials?class=7&topic=Алгебра');
 
-    const topicInput = screen.getByLabelText('Пошук за темою');
+    const topicInput = screen.getByLabelText('Пошук за назвою або темою');
     fireEvent.change(topicInput, { target: { value: 'Геометрія' } });
 
     expect(new URLSearchParams(screen.getByTestId('location').textContent ?? '').get('topic')).toBe('Алгебра');
@@ -130,7 +130,7 @@ describe('MaterialsPage', () => {
   it('trims topic text before storing it in the URL', async () => {
     renderMaterialsPage('/materials?class=7');
 
-    fireEvent.change(screen.getByLabelText('Пошук за темою'), { target: { value: '  геом  ' } });
+    fireEvent.change(screen.getByLabelText('Пошук за назвою або темою'), { target: { value: '  геом  ' } });
     await waitForDebounce();
 
     await waitFor(() => {
@@ -142,7 +142,7 @@ describe('MaterialsPage', () => {
   it('treats whitespace-only topic text as no topic filter', async () => {
     renderMaterialsPage('/materials?class=7&topic=Алгебра');
 
-    const topicInput = screen.getByLabelText('Пошук за темою');
+    const topicInput = screen.getByLabelText('Пошук за назвою або темою');
     fireEvent.change(topicInput, { target: { value: '   ' } });
     await waitForDebounce();
 
@@ -157,7 +157,7 @@ describe('MaterialsPage', () => {
     vi.useFakeTimers();
     renderMaterialsPage('/materials?class=7');
 
-    const topicInput = screen.getByLabelText('Пошук за темою');
+    const topicInput = screen.getByLabelText('Пошук за назвою або темою');
     fireEvent.change(topicInput, { target: { value: 'г' } });
     await act(async () => { await vi.advanceTimersByTimeAsync(250); });
     fireEvent.change(topicInput, { target: { value: 'геом' } });
@@ -264,6 +264,45 @@ describe('MaterialsPage', () => {
 
     expect(intersectionObserverCallback).toBeUndefined();
     expect(fetchNextPage).not.toHaveBeenCalled();
+  });
+
+  it('retries an initial failure without touching the filters or showing an empty result', () => {
+    const refetch = vi.fn();
+    useInfiniteDocumentsMock.mockReturnValue(createInfiniteDocumentsResult({
+      data: undefined, isError: true, error: new Error('Network error'), refetch
+    }));
+    renderMaterialsPage('/materials?class=7&topic=дроби&type=trainers');
+    expect(screen.queryByText('Матеріалів не знайдено')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Спробувати ще раз' }));
+    expect(refetch).toHaveBeenCalledExactlyOnceWith({ cancelRefetch: false });
+    expect(new URLSearchParams(screen.getByTestId('location').textContent!)).toEqual(new URLSearchParams('class=7&topic=дроби&type=trainers'));
+    expect(screen.getByLabelText('Пошук за назвою або темою')).toHaveValue('дроби');
+  });
+
+  it('replaces a previously empty result with the current network error', () => {
+    const page = <MemoryRouter><MaterialsPage /></MemoryRouter>;
+    const { rerender } = render(page);
+    expect(screen.getByText('Матеріалів не знайдено')).toBeVisible();
+    useInfiniteDocumentsMock.mockReturnValue(createInfiniteDocumentsResult({
+      data: undefined, isError: true, error: new Error('Network error')
+    }));
+    rerender(<MemoryRouter><MaterialsPage /></MemoryRouter>);
+    expect(screen.getByRole('alert')).toBeVisible();
+    expect(screen.queryByText('Матеріалів не знайдено')).not.toBeInTheDocument();
+  });
+
+  it('keeps earlier materials and gives the failed next page its own manual retry', () => {
+    const fetchNextPage = vi.fn();
+    useInfiniteDocumentsMock.mockReturnValue(createInfiniteDocumentsResult({
+      data: { pages: [createPage({ page: 1, totalPages: 2, items: [createDocument('first')] })], pageParams: [1] },
+      isError: true, isFetchNextPageError: true, hasNextPage: true, fetchNextPage
+    }));
+    renderMaterialsPage('/materials?class=7');
+    expect(screen.getByText('Матеріал first')).toBeVisible();
+    expect(intersectionObserverCallback).toBeUndefined();
+    expect(screen.getByRole('alert')).toHaveTextContent('Уже завантажені матеріали');
+    fireEvent.click(screen.getByRole('button', { name: 'Спробувати ще раз' }));
+    expect(fetchNextPage).toHaveBeenCalledExactlyOnceWith({ cancelRefetch: false });
   });
 });
 

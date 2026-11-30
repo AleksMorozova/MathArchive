@@ -25,6 +25,32 @@ describe('AdminDocumentsPage', () => {
     });
   });
 
+  it('keeps date presets available in the compact layout and indicates an active date filter', async () => {
+    const matchMedia = vi.fn((query: string) => ({
+      matches: query === '(max-width:900px)', addEventListener: vi.fn(), removeEventListener: vi.fn()
+    }));
+    vi.stubGlobal('matchMedia', matchMedia);
+    try {
+      const user = userEvent.setup();
+      renderPage(createQueryClient());
+      await screen.findByText('Пам’ятка з геометрії');
+      expect(screen.getByLabelText('Пошук матеріалів')).toBeVisible();
+      expect(screen.getByRole('link', { name: 'Додати матеріал' })).toBeVisible();
+      const dates = screen.getByText('Дата додавання', { exact: true });
+      expect(dates.closest('details')).not.toHaveAttribute('open');
+      await user.click(dates);
+      await user.click(screen.getByRole('button', { name: 'Сьогодні' }));
+      await waitFor(() => expect(getDocuments).toHaveBeenLastCalledWith(expect.objectContaining({
+        createdFrom: presetDates(1).from, createdTo: presetDates(1).to
+      }), expect.any(AbortSignal)));
+      expect(screen.getByText('Дата додавання · вибрано')).toBeVisible();
+      await user.click(screen.getByRole('button', { name: 'Очистити фільтри' }));
+      await waitFor(() => expect(getDocuments).toHaveBeenLastCalledWith(expect.objectContaining({ createdFrom: '', createdTo: '' }), expect.any(AbortSignal)));
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('invalidates document lists and removes deleted document detail after successful delete', async () => {
     const user = userEvent.setup();
     const queryClient = createQueryClient();

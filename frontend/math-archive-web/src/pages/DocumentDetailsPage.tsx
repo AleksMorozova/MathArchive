@@ -93,13 +93,12 @@ export function DocumentDetailsPage() {
   };
 
   return (
-    <Container maxWidth="lg" className="page-section">
+    <Container maxWidth="lg" className="page-section material-detail-page">
       <Stack gap={3}>
         <Seo {...getDocumentSeo(document)} document={document} />
-        <Breadcrumbs aria-label="Breadcrumb" className="material-breadcrumbs">
+        <Breadcrumbs aria-label="Шлях до матеріалу" className="material-breadcrumbs">
           <MuiLink component={Link} to="/" underline="hover">Головна</MuiLink>
           <MuiLink component={Link} to={backTo} underline="hover">Матеріали</MuiLink>
-          <Typography color="text.primary" aria-current="page">{document.title}</Typography>
         </Breadcrumbs>
         <Button component={Link} to={backTo} startIcon={<ArrowBackIcon />} sx={{ alignSelf: 'flex-start' }}>
           {document.documentType === 'InteractiveTrainer' ? 'Повернутися до матеріалів' : 'Назад до матеріалів'}
@@ -107,6 +106,17 @@ export function DocumentDetailsPage() {
         <Box className="content-panel material-opening">
           <Stack gap={2}>
             <Typography component="h1" variant="h3">{document.title}</Typography>
+            {document.documentType !== 'InteractiveTrainer' && (
+              <Stack className="material-file-actions" direction="row" gap={1} flexWrap="wrap">
+                <Button startIcon={<DownloadFeedback pending={isDownloading} completed={downloadFeedback.completed} />} variant="contained" onClick={handleDownload} disabled={isDownloading}>
+                  Завантажити файл
+                </Button>
+                <Button component="a" href={buildApiUrl(`/api/documents/${document.id}/preview`)} target="_blank" rel="noopener noreferrer" startIcon={<OpenInNewIcon />} onClick={() => trackEvent('DocumentDownload', document.id)} onAuxClick={event => { if (event.button === 1) trackEvent('DocumentDownload', document.id); }}>
+                  Відкрити документ
+                </Button>
+              </Stack>
+            )}
+            {downloadError && <Alert severity="error">{downloadError}</Alert>}
             {document.description && <Typography color="text.secondary">{document.description}</Typography>}
             <Stack direction="row" gap={1} flexWrap="wrap">
               <Chip label={document.documentType === 'InteractiveTrainer' ? `Класи: ${document.trainerGrades?.join(', ')}` : document.grade === null ? 'Загальний матеріал' : `Клас: ${document.grade}`} />
@@ -117,13 +127,6 @@ export function DocumentDetailsPage() {
               <Chip label={`Дата додавання: ${formatDate(document.createdAt)}`} />
               {isAdmin && <Chip label={`Кількість завантажень: ${document.downloadCount}`} />}
             </Stack>
-            {downloadError && <Alert severity="error">{downloadError}</Alert>}
-            {document.documentType !== 'InteractiveTrainer' && <><Button component="a" href={buildApiUrl(`/api/documents/${document.id}/preview`)} target="_blank" rel="noopener noreferrer" startIcon={<OpenInNewIcon />} onClick={() => trackEvent('DocumentDownload', document.id)} onAuxClick={event => { if (event.button === 1) trackEvent('DocumentDownload', document.id); }} sx={{ alignSelf: 'flex-start' }}>
-              Відкрити документ
-            </Button>
-            <Button startIcon={<DownloadFeedback pending={isDownloading} completed={downloadFeedback.completed} />} variant="contained" onClick={handleDownload} disabled={isDownloading} sx={{ alignSelf: 'flex-start' }}>
-              Завантажити файл
-            </Button></>}
           </Stack>
         </Box>
         {document.documentType === 'InteractiveTrainer' && document.trainerPublished === false && <Alert severity="info">Чернетка. Тренажер стане доступним після публікації.</Alert>}

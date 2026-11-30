@@ -39,7 +39,7 @@ export function FiltersBar({
     (showGrade && filters.grade) ||
     (showTopic && filters.topic?.trim()) ||
     (showDocumentType && filters.documentType) ||
-    (showCreatedDate && (filters.createdFrom || filters.createdTo))
+    filters.createdFrom || filters.createdTo
   );
 
   return (
@@ -82,9 +82,9 @@ export function FiltersBar({
       {showTopic && topicMode === 'text' && (
         <TextField
           className="math-search-field"
-          label="Пошук за темою"
+          label="Пошук за назвою або темою"
           slotProps={{ input: { startAdornment: <InputAdornment position="start"><SearchIcon /></InputAdornment> } }}
-          placeholder="геом, прогрес, ймов..."
+          placeholder="Наприклад: дроби, рівняння, геометрія"
           value={filters.topic ?? ''}
           onChange={(event) => onChange({ topic: event.target.value })}
         />
@@ -95,25 +95,29 @@ export function FiltersBar({
           {documentTypeOptions.map((option) => <MenuItem key={option.value} value={option.value}>{option.label}</MenuItem>)}
         </TextField>
       )}
-      {showCreatedDate && (
-        <>
-          <TextField
-            label="Від"
-            type="date"
-            value={filters.createdFrom ?? ''}
-            onChange={(event) => onChange({ createdFrom: event.target.value })}
-            slotProps={{ inputLabel: { shrink: true } }}
-          />
-          <TextField
-            label="До"
-            type="date"
-            value={filters.createdTo ?? ''}
-            onChange={(event) => onChange({ createdTo: event.target.value })}
-            slotProps={{ inputLabel: { shrink: true }, htmlInput: { min: filters.createdFrom || undefined } }}
-          />
-        </>
-      )}
+      {showCreatedDate && <CreatedDateFields filters={filters} onChange={onChange} />}
       <Button startIcon={<ClearIcon />} onClick={onClear} disabled={compact && !hasSelectedFilters}>Очистити фільтри</Button>
     </Stack>
+  );
+}
+
+export function CreatedDateFields({ filters, onChange }: Pick<FiltersBarProps, 'filters' | 'onChange'>) {
+  return (
+    <>
+      <TextField
+        label="Від"
+        type="date"
+        value={filters.createdFrom ?? ''}
+        onChange={(event) => onChange({ createdFrom: event.target.value })}
+        slotProps={{ inputLabel: { shrink: true } }}
+      />
+      <TextField
+        label="До"
+        type="date"
+        value={filters.createdTo ?? ''}
+        onChange={(event) => onChange({ createdTo: event.target.value })}
+        slotProps={{ inputLabel: { shrink: true }, htmlInput: { min: filters.createdFrom || undefined } }}
+      />
+    </>
   );
 }

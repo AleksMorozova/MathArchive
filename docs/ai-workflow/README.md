@@ -67,6 +67,8 @@ Steps after local verification are performed by a developer or under explicit hu
 
 - [AI rules](ai-rules.md)
 - [Use cases](use-cases.md)
+- [MathArchive audit skill](skills/matharchive-audit/SKILL.md) for repository-wide and focused audits. Ask Codex to read the linked `SKILL.md` when starting an audit.
+- [MathArchive UX audit skill](skills/matharchive-ux-audit/SKILL.md) for browser-based student and teacher workflow reviews.
 - [Storage Reconciliation example](example-storage-reconciliation.md)
 - Prompts:
   - [Implement a feature](prompts/implement-feature.md)
