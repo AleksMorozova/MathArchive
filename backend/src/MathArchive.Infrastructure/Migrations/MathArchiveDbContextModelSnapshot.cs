@@ -350,6 +350,11 @@ namespace MathArchive.Infrastructure.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("id");
 
+                    b.Property<string>("ContentHash")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("content_hash");
+
                     b.Property<string>("ContentType")
                         .IsRequired()
                         .HasMaxLength(160)
@@ -427,6 +432,7 @@ namespace MathArchive.Infrastructure.Migrations
                         .HasColumnName("trainer_published");
 
                     b.Property<DateTimeOffset>("UpdatedAt")
+                        .IsConcurrencyToken()
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("updated_at");
 
@@ -434,6 +440,9 @@ namespace MathArchive.Infrastructure.Migrations
 
                     b.HasIndex("CreatedAt")
                         .HasDatabaseName("ix_documents_created_at");
+
+                    b.HasIndex("ContentHash")
+                        .HasDatabaseName("ix_documents_content_hash");
 
                     b.HasIndex("DocumentType")
                         .HasDatabaseName("ix_documents_document_type");

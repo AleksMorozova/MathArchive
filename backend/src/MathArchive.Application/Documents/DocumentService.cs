@@ -103,6 +103,21 @@ public sealed class DocumentService(
         Document document;
         try
         {
+            if (command.ExpectedContentHash is { } expectedHash)
+            {
+                EnsureExpectedHash(storedFile, expectedHash);
+                var candidates = await documentRepository.FindReconciliationMaterialsAsync(
+                    [storedFile.ContentHash!], [storedFile.OriginalFileName.ToLowerInvariant()],
+                    [storedFile.FileSize], cancellationToken);
+                var grades = command.Metadata.DocumentType == DocumentType.InteractiveTrainer
+                    ? command.Metadata.TrainerGrades!.Select(x => (int?)x).ToArray() : [command.Metadata.Grade];
+                if (candidates.Any(candidate =>
+                    (candidate.Hash is null && candidate.Size == storedFile.FileSize) ||
+                    (grades.Any(candidate.IsInGrade) &&
+                        (candidate.Hash == storedFile.ContentHash ||
+                            string.Equals(candidate.FileName, storedFile.OriginalFileName, StringComparison.OrdinalIgnoreCase)))))
+                    throw new MaterialChangedException();
+            }
             document = new Document(
                 command.Metadata.Title,
                 command.Metadata.Description,
@@ -113,7 +128,7 @@ public sealed class DocumentService(
                 storedFile.StoredFileName,
                 storedFile.ContentType,
                 storedFile.FileSize,
-                clock.UtcNow);
+                clock.UtcNow, storedFile.ContentHash);
 
             document.SetTrainerGrades(command.Metadata.TrainerGrades);
             document.SetTrainerPublished(command.Metadata.TrainerPublished);
@@ -146,6 +161,9 @@ public sealed class DocumentService(
             return null;
         }
 
+        if (command.ExpectedUpdatedAt is { } expected && document.UpdatedAt != expected)
+            throw new MaterialChangedException();
+
         if (command.ReplacementFile is null && (document.DocumentType == DocumentType.InteractiveTrainer) != (command.Metadata.DocumentType == DocumentType.InteractiveTrainer))
             throw new ValidationException([new ValidationFailure("File", "Для зміни типу тренажера завантажте відповідний файл.")]);
         using var trainerFile = command.ReplacementFile is null ? null : await TrainerHtml.ValidateAsync(command.Metadata.DocumentType, command.ReplacementFile, cancellationToken, trainerOptions?.Value.MaximumFileSize ?? TrainerHtml.MaximumSize);
@@ -158,13 +176,16 @@ public sealed class DocumentService(
 
         try
         {
+            if (command.ExpectedContentHash is { } expectedHash)
+                EnsureExpectedHash(replacementFile, expectedHash);
+
             document.UpdateMetadata(command.Metadata.Title, command.Metadata.Description, command.Metadata.DocumentType == DocumentType.InteractiveTrainer ? command.Metadata.TrainerGrades!.Min() : command.Metadata.Grade, command.Metadata.Topic, command.Metadata.DocumentType, clock.UtcNow);
             document.SetTrainerGrades(command.Metadata.TrainerGrades);
             document.SetTrainerPublished(command.Metadata.TrainerPublished);
 
             if (replacementFile is not null)
             {
-                document.ReplaceFile(replacementFile.OriginalFileName, replacementFile.StoredFileName, replacementFile.ContentType, replacementFile.FileSize, clock.UtcNow);
+                document.ReplaceFile(replacementFile.OriginalFileName, replacementFile.StoredFileName, replacementFile.ContentType, replacementFile.FileSize, clock.UtcNow, replacementFile.ContentHash);
             }
 
             await documentRepository.SaveChangesAsync(cancellationToken);
@@ -267,6 +288,12 @@ public sealed class DocumentService(
             await stream.DisposeAsync();
             throw;
         }
+    }
+
+    private static void EnsureExpectedHash(StoredFileResult? file, string expected)
+    {
+        if (file?.ContentHash is null || !string.Equals(file.ContentHash, expected, StringComparison.OrdinalIgnoreCase))
+            throw new MaterialChangedException();
     }
 
     private async Task TryDeleteCompensationAsync(string storedFileName, string cleanupReason, Exception primaryException)
