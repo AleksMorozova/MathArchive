@@ -8,6 +8,7 @@ import SquareFootOutlinedIcon from '@mui/icons-material/SquareFootOutlined';
 import StarBorderOutlinedIcon from '@mui/icons-material/StarBorderOutlined';
 import ViewInArOutlinedIcon from '@mui/icons-material/ViewInArOutlined';
 import { Box, Button, Container, Stack, Typography } from '@mui/material';
+import { useNoraOutlet } from '../components/nora/useNoraSearch';
 import { useState } from 'react';
 import { MathematicalScene } from '../components/MathematicalScene';
 import { useSectionReveal } from '../hooks/useSectionReveal';
@@ -29,6 +30,7 @@ const classLinks = [
 export function HomePage() {
   const [sceneGrade, setSceneGrade] = useState(9);
   const classSection = useSectionReveal();
+  const nora = useNoraOutlet();
   return (
     <Container maxWidth="lg" className="home-page">
       <Seo {...homeSeo} />
@@ -67,15 +69,17 @@ export function HomePage() {
             Переглянути матеріали
           </Button>
         </Stack>
-        <Box ref={classSection} className="class-navigation-card" aria-label="Навігація за класом">
+          <Box ref={classSection} className="class-navigation-card" aria-label="Навігація за класом">
           <Box className="class-link-grid">
             {classLinks.map((item) => (
-              <Box key={item.to} component={Link} to={item.to} className="class-link-tile" onPointerEnter={() => setSceneGrade(Number(new URLSearchParams(item.to.split("?")[1]).get("class")) || 9)} onFocus={() => setSceneGrade(Number(new URLSearchParams(item.to.split("?")[1]).get("class")) || 9)}>
+              <Box key={item.to} component={Link} to={item.to} className="class-link-tile"
+                onPointerEnter={() => setSceneGrade(Number(new URLSearchParams(item.to.split("?")[1]).get("class")) || 9)} onFocus={() => setSceneGrade(Number(new URLSearchParams(item.to.split("?")[1]).get("class")) || 9)}>
                 {item.icon}
                 <Typography variant="h6">{item.label}</Typography>
               </Box>
             ))}
           </Box>
+          {nora?.setHomeSlot && <div ref={nora.setHomeSlot} className="nora-zone nora-home-zone" />}
         </Box>
       </Box>
     </Container>

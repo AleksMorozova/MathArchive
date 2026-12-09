@@ -1,0 +1,20 @@
+.nora-notebook.MuiPaper-root { background: #fffaf0; color: #163656; }
+.nora-notebook.MuiPaper-root:not(.MuiDialog-paperFullScreen) { height: min(650px, calc(100dvh - 64px)); }
+.nora-notebook-title { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.nora-notebook-title small { display: block; font-size: .81rem; color: #52637a; font-weight: 400; }
+.nora-notebook-title { flex-shrink: 0; }
+.nora-notebook-body { min-height: 0; overflow: auto; }
+.nora-diary-page h2 { margin: 4px 0 12px; font-size: 1.2rem; }
+.nora-diary-page section h3 { margin: 14px 0 6px; color: #52637a; font-size: .85rem; }
+.nora-diary-empty { text-align: center; padding: 16px 0; }
+.nora-diary-empty img { image-rendering: pixelated; }
+.nora-diary-empty h3 { margin-top: 0; }
+.nora-diary-empty p { color: #52637a; }
+.nora-history-privacy { margin-top: 18px; padding-top: 10px; border-top: 1px solid #e4d8c3; }
+.nora-history-privacy p { margin: 0 0 6px; color: #52637a; font-size: .8rem; }
+.nora-history-privacy .MuiFormControlLabel-label { font-size: .85rem; }
+.nora-materials-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); gap: 10px; }
+.nora-material-card { min-width: 0; overflow-wrap: anywhere; padding: 12px; border: 1px solid #e4d8c3; border-radius: 12px; background: #fffdf7; }
+.nora-material-card p, .nora-material-card time { display: block; margin: 4px 0 6px; color: #52637a; font-size: .8rem; }
+.nora-material-heading { display: flex; gap: 8px; align-items: start; }
+.nora-material-heading > svg { flex-shrink: 0; color: #a05226; font-size: 19px; }

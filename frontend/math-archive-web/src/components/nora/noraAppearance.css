@@ -1,0 +1,30 @@
+.nora-seasonal-effect {
+  position: absolute;
+  inset: 24% 12% auto auto;
+  width: 12px;
+  height: 12px;
+  pointer-events: none;
+  animation: nora-seasonal-lift 650ms ease-out both;
+}
+.nora-seasonal-effect[data-effect='snow'] {
+  background: #e5f4ff;
+  clip-path: polygon(41% 0, 59% 0, 59% 31%, 81% 12%, 88% 25%, 68% 41%, 100% 41%, 100% 59%, 68% 59%, 88% 75%, 81% 88%, 59% 68%, 59% 100%, 41% 100%, 41% 68%, 19% 88%, 12% 75%, 32% 59%, 0 59%, 0 41%, 32% 41%, 12% 25%, 19% 12%, 41% 31%);
+}
+.nora-seasonal-effect[data-effect='sparkle'],
+.nora-seasonal-effect[data-effect='sun'] { background: #e4ad53; clip-path: polygon(50% 0, 65% 35%, 100% 50%, 65% 65%, 50% 100%, 35% 65%, 0 50%, 35% 35%); }
+.nora-seasonal-effect[data-effect='petal'],
+.nora-seasonal-effect[data-effect='leaf'] { background: #d1908b; clip-path: polygon(0 33%, 33% 0, 100% 0, 100% 66%, 66% 100%, 0 100%); }
+.nora-seasonal-effect[data-effect='leaf'] { background: #c7753b; }
+@keyframes nora-seasonal-lift { from { opacity: 0; } 30% { opacity: .85; } to { opacity: 0; transform: translateY(-10px); } }
+@media (prefers-reduced-motion: reduce) { .nora-seasonal-effect { display: none; } }
+.nora-snow-patch {
+  position: absolute;
+  inset: 90% 21% 4% 23%;
+  background: linear-gradient(#eaf6fb 55%, #c2dae9 55%);
+  clip-path: polygon(0 49%, 10% 49%, 10% 21%, 30% 21%, 30% 0, 73% 0, 73% 21%, 88% 21%, 88% 44%, 100% 44%, 100% 80%, 83% 80%, 83% 100%, 16% 100%, 16% 80%, 0 80%);
+}
+.nora-sprite .nora-costume,
+.nora-sprite .nora-costume-strip {
+  top: -12.5%;
+  height: 112.5%;
+}

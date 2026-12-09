@@ -10,10 +10,11 @@ export function LoadingState({ text = 'Завантажуємо матеріал
   );
 }
 
-export function EmptyState() {
+export function EmptyState({ decorationRef }: { decorationRef?: (slot: HTMLDivElement | null) => void } = {}) {
+  const symbol = <span className="empty-math" aria-hidden="true"><span>x</span><span> ⋯ </span><span>y</span></span>;
   return (
     <Box className="state-box">
-      <span className="empty-math" aria-hidden="true"><span>x</span><span> ⋯ </span><span>y</span></span>
+      {decorationRef ? <div className="nora-empty-slot" ref={decorationRef}>{symbol}</div> : symbol}
       <Typography variant="h5">Матеріалів не знайдено</Typography>
       <Typography color="text.secondary">Спробуйте змінити параметри пошуку або очистити фільтри.</Typography>
     </Box>

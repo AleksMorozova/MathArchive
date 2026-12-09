@@ -1,6 +1,7 @@
 import type { DocumentFilters } from '../types/documents';
 
 export const queryKeys = {
+  noraSettings: ['nora', 'settings'] as const,
   documents: (filters: DocumentFilters) => ['documents', filters] as const,
   infiniteDocuments: (filters: DocumentFilters) => ['documents', 'infinite', filters] as const,
   document: (id: string) => ['document', id] as const,

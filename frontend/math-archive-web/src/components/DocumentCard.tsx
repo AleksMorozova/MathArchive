@@ -7,15 +7,18 @@ import { getApiErrorMessage } from '../api/apiErrors';
 import { downloadDocument } from '../api/documentsApi';
 import { trackEvent } from '../api/analyticsApi';
 import type { DocumentDto } from '../types/documents';
+import { useNoraOutlet } from './nora/useNoraSearch';
 
 export function DocumentCard({ document, ordinal, entranceIndex = 0 }: { document: DocumentDto; ordinal?: number; entranceIndex?: number }) {
   const location = useLocation();
+  const nora = useNoraOutlet();
   const [downloadError, setDownloadError] = useState('');
   const [isDownloading, setIsDownloading] = useState(false);
   const downloadFeedback = useDownloadFeedback();
 
   const handleDownload = async () => {
     if (isDownloading) return;
+    nora?.reactToDownload();
     trackEvent('DocumentDownload', document.id);
     setDownloadError('');
     downloadFeedback.reset();

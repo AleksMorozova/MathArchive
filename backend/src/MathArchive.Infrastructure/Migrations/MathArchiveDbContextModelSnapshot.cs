@@ -22,6 +22,25 @@ namespace MathArchive.Infrastructure.Migrations
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+            modelBuilder.Entity("MathArchive.Domain.Nora.NoraSettings", b =>
+                {
+                    b.Property<int>("Id").HasColumnType("integer");
+                    b.Property<string>("AppearanceMode").IsRequired().HasMaxLength(12).HasColumnType("character varying(12)");
+                    b.Property<bool>("IsEnabled").HasColumnType("boolean");
+                    b.Property<string>("SelectedAppearance").IsRequired().HasMaxLength(12).HasColumnType("character varying(12)");
+                    b.Property<bool>("SeasonalEffectsEnabled").HasColumnType("boolean");
+                    b.Property<string>("BehaviorMode").IsRequired().HasMaxLength(8).HasColumnType("character varying(8)");
+                    b.Property<bool>("AutonomousExploration").HasColumnType("boolean");
+                    b.Property<bool>("HoverReaction").HasColumnType("boolean");
+                    b.Property<bool>("SearchReaction").HasColumnType("boolean");
+                    b.Property<bool>("DownloadReaction").HasColumnType("boolean");
+                    b.Property<bool>("IdleSleep").HasColumnType("boolean");
+                    b.Property<bool>("RecentMaterialsHint").HasColumnType("boolean");
+                    b.Property<DateTimeOffset?>("UpdatedAt").HasColumnType("timestamp with time zone");
+                    b.HasKey("Id");
+                    b.ToTable("nora_settings");
+                });
+
             modelBuilder.Entity("MathArchive.Domain.AiUsage.AiUsageRecord", b =>
                 {
                     b.Property<Guid>("Id")

@@ -2,13 +2,20 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Routes, Route, Link } from 'react-router-dom';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { askAssistant, getAssistantStatus } from '../api/aiApi';
 import { PublicLayout } from './PublicLayout';
+import { httpClient } from '../api/httpClient';
+import { defaultNoraSettings, noraSettingsQuery } from '../api/noraApi';
 
 vi.mock('../api/studentApi', () => ({ studentApi: { me: vi.fn().mockResolvedValue(null) } }));
 vi.mock('../api/aiApi', () => ({ askAssistant: vi.fn(), getAssistantStatus: vi.fn() }));
 vi.mock('../api/analyticsApi', () => ({ trackSiteVisit: vi.fn() }));
+beforeEach(() => {
+  vi.mocked(getAssistantStatus).mockResolvedValue({ enabled: false, maxPromptLength: 2000 });
+  vi.spyOn(httpClient, 'get').mockResolvedValue({ data: { ...defaultNoraSettings, updatedAt: null } });
+});
+afterEach(() => vi.restoreAllMocks());
 function renderLayout() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(<QueryClientProvider client={client}><MemoryRouter initialEntries={['/materials']}><Routes>
@@ -17,6 +24,36 @@ function renderLayout() {
   </Routes></MemoryRouter></QueryClientProvider>);
   return client;
 }
+
+describe('public Nora settings', () => {
+  it('loads the global costume and leaves the history privacy controls available when disabled', async () => {
+    const settings = { ...defaultNoraSettings, appearanceMode: 'manual', selectedAppearance: 'winter', updatedAt: null } as const;
+    const request = vi.spyOn(httpClient, 'get').mockResolvedValue({ data: settings });
+    try {
+      const client = renderLayout();
+      await screen.findByRole('button', { name: 'Дії Нори' });
+      expect(document.querySelector('.nora')).toHaveAttribute('data-appearance', 'winter');
+      expect(request).toHaveBeenCalledWith('/api/nora/settings', expect.objectContaining({ signal: expect.any(AbortSignal) }));
+      act(() => { client.setQueryData(noraSettingsQuery.queryKey, { ...settings, isEnabled: false }); });
+      await waitFor(() => expect(document.querySelector('.nora')).toBeNull());
+      fireEvent.click(screen.getByRole('button', { name: 'Історія переглядів' }));
+      expect(screen.getByRole('switch', { name: 'Записувати історію переглядів' })).toBeEnabled();
+    } finally { request.mockRestore(); }
+  });
+
+  it('removes legacy visibility and uses the calm fallback on a settings error', async () => {
+    const request = vi.spyOn(httpClient, 'get').mockRejectedValue(new Error('offline'));
+    localStorage.setItem('mathArchiveNoraMode', 'hidden');
+    try {
+      renderLayout();
+      expect(await screen.findByRole('button', { name: 'Дії Нори' })).toBeVisible();
+      expect(document.querySelector('.nora')).toHaveAttribute('data-mode', 'calm');
+      expect(localStorage.getItem('mathArchiveNoraMode')).toBeNull();    } finally {
+      request.mockRestore();
+      localStorage.removeItem('mathArchiveNoraMode');
+    }
+  });
+});
 describe('public assistant chat', () => {
   beforeEach(() => { vi.clearAllMocks(); vi.mocked(getAssistantStatus).mockResolvedValue({ enabled: true, maxPromptLength: 2000 }); });
   it('takes keyboard users straight to content and offers the assistant in the menu', async () => {
