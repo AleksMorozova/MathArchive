@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
-import { loadNoraAnimation } from './noraAnimations';
+import { loadNoraAnimation, type NoraAnimation } from './noraAnimations';
 import {
-  explorationDelay, home, noraTiming, planNoraTrip, safeTarget,
+  explorationDelay, home, noraTiming, planNoraTrip, safeTarget, travelTime,
   type MotionStep, type Point, type TripKind
 } from './noraMovement';
 
@@ -41,6 +41,7 @@ type Options = {
   mover: RefObject<HTMLDivElement | null>;
   root: RefObject<HTMLDivElement | null>;
   request: { kind: TripKind; scope: string } | null;
+  prepare?: (pose: NoraAnimation) => Promise<boolean>;
 };
 
 function measureLane(root: HTMLElement) {
@@ -64,7 +65,7 @@ function transform(point: Point) {
   return `translate3d(${point.x}px, ${point.y}px, 0)`;
 }
 
-export function useNoraExploration({ enabled, scope, mover, root, request }: Options) {
+export function useNoraExploration({ enabled, scope, mover, root, request, prepare = loadNoraAnimation }: Options) {
   const [motion, setMotion] = useState<MotionStep | null>(null);
   const run = useRef<((kind: TripKind) => void) | null>(null);
   const consumed = useRef<Options['request']>(null);
@@ -82,12 +83,16 @@ export function useNoraExploration({ enabled, scope, mover, root, request }: Opt
     let scheduled = 0;
     let animation: Animation | null = null;
     let position = home;
+    let activeDestination = home;
+    let geometryFrame = 0;
+    let returning = false;
     let lastInput = -Infinity;
     let cooldownUntil = Date.now() + noraTiming.interactionCooldown;
 
     const reset = () => {
       generation++;
       busy = false;
+      returning = false;
       window.clearTimeout(finishTimer);
       if (animation) {
         animation.onfinish = null;
@@ -96,7 +101,31 @@ export function useNoraExploration({ enabled, scope, mover, root, request }: Opt
       }
       node.style.removeProperty('transform');
       position = home;
+      activeDestination = home;
       setMotion(null);
+    };
+
+    const returnFromCurrentPosition = () => {
+      if (returning) return;
+      if (!animation && position === home) { reset(); return; }
+      const cssTransform = getComputedStyle(node).transform;
+      const matrix = cssTransform && cssTransform !== 'none' && typeof DOMMatrixReadOnly !== 'undefined'
+        ? new DOMMatrixReadOnly(cssTransform) : null;
+      const current = matrix ? { x: matrix.m41, y: matrix.m42 } : position;
+      const lane = root.current && measureLane(root.current);
+      if (!lane || Math.abs(current.x) < 1 || lane.homeX + current.x < lane.left ||
+          lane.homeX + current.x > lane.right) { reset(); return; }
+      reset();
+      busy = true;
+      returning = true;
+      position = current;
+      const duration = travelTime(current, home, noraTiming.walkSpeed);
+      setMotion({ behaviour: 'returning', animation: 'walking', facing: current.x > 0 ? 'left' : 'right',
+        position: home, duration });
+      const ticket = generation;
+      animation = node.animate([{ transform: transform(current) }, { transform: transform(home) }],
+        { duration, easing: 'linear', fill: 'forwards' });
+      animation.onfinish = () => { if (ticket === generation) reset(); };
     };
 
     const play = async (requested: TripKind, explicit = false) => {
@@ -115,7 +144,7 @@ export function useNoraExploration({ enabled, scope, mover, root, request }: Opt
       const ticket = ++generation;
       busy = true;
       const sheets = [...new Set(steps.map((step) => step.animation))];
-      const loaded = await Promise.all(sheets.map(loadNoraAnimation));
+      const loaded = await Promise.all(sheets.map(prepare));
       if (ticket !== generation) return;
       const missing = sheets.filter((_, index) => !loaded[index]);
       if (missing.some((name) => name === 'walking' || name === 'running') || document.hidden || hasModal() ||
@@ -141,6 +170,7 @@ export function useNoraExploration({ enabled, scope, mover, root, request }: Opt
           return;
         }
         setMotion(step);
+        activeDestination = step.position;
         const moved = step.position.x !== position.x || step.position.y !== position.y;
         if (!moved) {
           finishTimer = window.setTimeout(() => next(index + 1), step.duration);
@@ -171,7 +201,6 @@ export function useNoraExploration({ enabled, scope, mover, root, request }: Opt
     schedule.current.due = Date.now() + delay;
     scheduled = window.setTimeout(opportunity, delay);
     run.current = (requested) => {
-      if (busy) reset();
       void play(requested, true);
     };
 
@@ -179,18 +208,27 @@ export function useNoraExploration({ enabled, scope, mover, root, request }: Opt
       lastInput = Date.now();
       cooldownUntil = lastInput + noraTiming.interactionCooldown;
       if (event?.target instanceof Element && event.target.closest('.nora-pet')) return;
-      if (busy) reset();
+      if (busy) returnFromCurrentPosition();
     };
     const focus = (event: FocusEvent) => {
       if (event.target instanceof Element && event.target.closest(controlSelector)) activity();
     };
-    const geometryChanged = () => { if (busy) reset(); };
+    const geometryChanged = () => {
+      if (!busy || geometryFrame) return;
+      geometryFrame = window.requestAnimationFrame(() => {
+        geometryFrame = 0;
+        if (!busy) return;
+        const lane = root.current && measureLane(root.current);
+        if (!lane || [position.x, activeDestination.x].some((x) => lane.homeX + x < lane.left ||
+            lane.homeX + x > lane.right)) reset();
+      });
+    };
     const main = document.getElementById('public-main');
     const zone = root.current.closest('.nora-zone');
     const watched = [main, zone].filter((element): element is Element => Boolean(element));
     const dimensions = (element: Element) => {
       const { width, height } = element.getBoundingClientRect();
-      return `${width}:${height}`;
+      return `${Math.round(width)}:${Math.round(height)}`;
     };
     const sizes = new Map(watched.map((element) => [element, dimensions(element)]));
     const geometry = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver((entries) => {
@@ -211,6 +249,7 @@ export function useNoraExploration({ enabled, scope, mover, root, request }: Opt
       reset();
       run.current = null;
       window.clearTimeout(scheduled);
+      window.cancelAnimationFrame(geometryFrame);
       geometry?.disconnect();
       window.removeEventListener('resize', geometryChanged);
       window.removeEventListener('scroll', geometryChanged);
@@ -218,7 +257,7 @@ export function useNoraExploration({ enabled, scope, mover, root, request }: Opt
       window.removeEventListener('pointerdown', activity);
       document.removeEventListener('focusin', focus);
     };
-  }, [enabled, mover, root, scope]);
+  }, [enabled, mover, root, scope, prepare]);
 
   useEffect(() => {
     if (!request || consumed.current === request) return;

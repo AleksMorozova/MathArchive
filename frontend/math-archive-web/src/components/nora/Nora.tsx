@@ -1,7 +1,7 @@
 import { useMediaQuery } from '@mui/material';
-import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { loadNoraAnimation, noraAnimationNames, noraDuration, type NoraAnimation, type NoraPose } from './noraAnimations';
+import { loadNoraAnimation, noraAnimationNames, noraDuration, noraFrameAt, type NoraAnimation, type NoraPose } from './noraAnimations';
 import type { MotionStep, TripKind } from './noraMovement';
 import { useNoraActivity, useNoraPointer } from './useNoraActivity';
 import { useNoraExploration, useNoraModal } from './useNoraExploration';
@@ -11,7 +11,7 @@ import { NoraMenu } from './NoraMenu';
 import { NoraNotebook } from './NoraNotebook';
 import type { useNoraMaterialHistory } from './useNoraMaterialHistory';
 import { appearanceLabel, appearanceOptions, resolveAppearance, useKyivDate, type AppearancePreference } from './noraAppearance';
-import { NoraSprite } from './NoraSprite';
+import { NoraSprite, prepareNoraPlayback } from './NoraSprite';
 import { defaultNoraSettings, type NoraSettings } from '../../api/noraApi';
 import { NoraSeasonalEffect } from './NoraAccessory';
 import type { NoraSearch } from './useNoraSearch';
@@ -59,6 +59,7 @@ export function Nora({ search, scope = '/', quiet = false, emptySlot, homeSlot, 
   const lastHover = useRef(-Infinity);
   const handledDownload = useRef<object | null>(null);
   const pendingSearch = useRef<NoraSearch | null>(null);
+  const diggingStarted = useRef(false);
   const [reaction, setReaction] = useState<{ search: NoraSearch; state: SearchReaction } | null>(null);
   const petRef = useRef<HTMLButtonElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -68,6 +69,15 @@ export function Nora({ search, scope = '/', quiet = false, emptySlot, homeSlot, 
   const [diaryOpen, setDiaryOpen] = useState(false);
   const [trip, setTrip] = useState<{ kind: TripKind; scope: string } | null>(null);
   const [previewPose, setPreviewPose] = useState<NoraAnimation | null>(null);
+  const [previewFrame, setPreviewFrame] = useState<number>();
+  const [frameSample, setFrameSample] = useState('');
+  const [previewTransition, setPreviewTransition] = useState<{ current: NoraPose; previous?: NoraPose }>({ current: 'idle' });
+  const [portalHost] = useState(() => {
+    const host = document.createElement('div');
+    host.className = 'nora-mount';
+    return host;
+  });
+  const fallbackSlot = useRef<HTMLDivElement>(null);
   const localDate = useKyivDate();
   const [previewAppearance, setPreviewAppearance] = useState<AppearancePreference | null>(null);
   const [previewDate, setPreviewDate] = useState('');
@@ -91,6 +101,8 @@ export function Nora({ search, scope = '/', quiet = false, emptySlot, homeSlot, 
 
   const inline = Boolean(emptySlot);
   const slot = inline ? emptySlot : homeSlot;
+  useLayoutEffect(() => { (slot ?? fallbackSlot.current)?.appendChild(portalHost); }, [slot, portalHost]);
+  useLayoutEffect(() => () => portalHost.remove(), [portalHost]);
   const placement = inline ? 'inline-empty-state'
     : homeSlot && scope === '/' ? 'home-anchor'
     : homeSlot && scope === '/materials' && wideMaterials ? 'materials-sidebar' : 'compact';
@@ -99,16 +111,21 @@ export function Nora({ search, scope = '/', quiet = false, emptySlot, homeSlot, 
   const currentAction = !searching && !modal && !suspended && !menu && action?.scope === scope &&
     (action.kind === 'happy' || (action.kind === 'found' ? settings.downloadReaction : settings.hoverReaction)) ? action : null;
   const canRest = !suspended && !modal && !searching && !currentAction && !diaryOpen;
-  const rest = useNoraRest(sleeping, canRest && !reducedMotion && !pageHidden, scope);
+  const prepare = useCallback((pose: NoraAnimation) => prepareNoraPlayback(pose, appearance), [appearance]);
+  const rest = useNoraRest(sleeping, canRest && !reducedMotion && !pageHidden, scope, prepare);
   const roamingAllowed = settings.autonomousExploration && (mode === 'active' || preview) && wideScreen && pointerMotion && !touchScreen && !reducedMotion &&
     !quiet && !suspended && !pageHidden && !inline && !menu && !modal && !searching && !currentAction && !diaryOpen &&
     !sleeping && !pendingPet && rest !== 'waking' && search?.phase !== 'error' && Boolean(homeSlot) && (scope === '/' || wideMaterials);
   const motion = useNoraExploration({ enabled: roamingAllowed && !(preview && previewPose), scope,
-    root: rootRef, mover: moverRef, request: trip });
+    root: rootRef, mover: moverRef, request: trip, prepare });
   const state = searchState ?? currentAction?.kind ??
     (searching || modal ? 'idle' : motion?.animation ??
       (rest ?? (sleeping && canRest ? 'sleeping' : inline ? 'empty' : 'idle')));
   const pose = preview && previewPose ? previewPose : currentAction?.kind === 'curious' ? 'happy' : state;
+
+  useEffect(() => {
+    if (preview) setPreviewTransition((last) => last.current === pose ? last : { current: pose, previous: last.current });
+  }, [pose, preview]);
   const canLook = settings.hoverReaction && pointerMotion && !touchScreen && !reducedMotion && !quiet && !suspended &&
     !pageHidden && !inline && !searching && !modal && !motion && !menu && !sleeping;
   useNoraPointer(canLook && (state === 'idle' || state === 'curious'), petRef);
@@ -150,7 +167,11 @@ export function Nora({ search, scope = '/', quiet = false, emptySlot, homeSlot, 
     setTrip(null);
     setManualRest(false);
     setPendingPet(false);
-    if (preview) setPreviewPose(null);
+    if (preview) {
+      setPreviewPose(null);
+      setPreviewFrame(undefined);
+      setFrameSample('');
+    }
     lastHover.current = -Infinity;
   }, [scope, preview]);
 
@@ -195,21 +216,26 @@ export function Nora({ search, scope = '/', quiet = false, emptySlot, homeSlot, 
   useEffect(() => {
     if (suspended || pageHidden || !settings.searchReaction || !search) {
       pendingSearch.current = null;
+      diggingStarted.current = false;
       setReaction(null);
       return;
     }
     if (search.phase === 'loading') {
       pendingSearch.current = search;
+      diggingStarted.current = false;
       setAction(null);
 
-      const timer = window.setTimeout(() => setReaction({ search, state: 'digging' }), 350);
+      const timer = window.setTimeout(() => {
+        diggingStarted.current = true;
+        setReaction({ search, state: 'digging' });
+      }, 350);
       return () => window.clearTimeout(timer);
     }
 
     // Cached results and cancelled requests do not complete a new mascot search.
     const pending = pendingSearch.current;
     pendingSearch.current = null;
-    if (!pending || pending.key !== search.key) return;
+    if (!pending || pending.key !== search.key || !diggingStarted.current) return;
     // Cancelling a retry can restore the preceding error.
     if (search.phase === 'error' && search.errorUpdateCount !== undefined &&
         search.errorUpdateCount === pending.errorUpdateCount) return;
@@ -257,6 +283,7 @@ export function Nora({ search, scope = '/', quiet = false, emptySlot, homeSlot, 
   function openMenu(anchor: HTMLButtonElement) {
     if (menu) { closeMenu(true); return; }
     if (petBlocked) return;
+    if (!reducedMotion) void prepare('happy');
     const transform = moverRef.current && getComputedStyle(moverRef.current).transform;
     if (transform && transform !== 'none') setHeldTransform(transform);
     setAction(null);
@@ -306,7 +333,7 @@ export function Nora({ search, scope = '/', quiet = false, emptySlot, homeSlot, 
             <span className="nora-facing" data-facing={preview && previewLeft ? 'left' : motion?.facing} style={motion?.peekOffset !== undefined ? {
               '--nora-peek-offset': `${motion.peekOffset}px`
             } as CSSProperties : undefined}>
-              <NoraSprite key={`${pose}:${appearance}`} pose={pose} appearance={appearance}
+              <NoraSprite pose={pose} appearance={appearance} frame={preview ? previewFrame : undefined}
                 reducedMotion={reducedMotion} seasonalEffects={settings.seasonalEffectsEnabled} />
             </span>
           </button>
@@ -326,14 +353,34 @@ export function Nora({ search, scope = '/', quiet = false, emptySlot, homeSlot, 
     </div>
   );
   return <>
-    {!suspended && (slot ? createPortal(mascot, slot) : mascot)}
+    <div ref={fallbackSlot} className="nora-mount" />
+    {!suspended && createPortal(mascot, portalHost)}
     {diaryOpen && !suspended && <NoraNotebook history={history} onClose={closeDiary} onNavigate={() => setDiaryOpen(false)} />}
     {import.meta.env.DEV && preview && <NoraPreview pose={previewPose} state={motion?.behaviour ?? state} animation={pose}
-      showPose={setPreviewPose} play={(kind) => {
+      showPose={(next) => { setPreviewFrame(undefined); setFrameSample(''); setPreviewPose(next); }} play={(kind) => {
+        setPreviewFrame(undefined);
         setPreviewPose(null);
         setTrip({ kind, scope });
       }}>
       <output>Розташування · {placement}</output>
+      <output>Попередня анімація · {previewTransition.previous ? previewStates[previewTransition.previous] : '—'}</output>
+      <output>Причина · {suspended ? 'відкритий перегляд' : previewPose ? 'ручний перегляд' :
+        menu ? 'меню' : searching ? 'пошук' : currentAction ? 'взаємодія' : motion ? 'прогулянка' :
+        rest || sleeping ? 'відпочинок' : 'очікування'}</output>
+      {motion && <output>Ціль · {Math.round(motion.position.x)}, {Math.round(motion.position.y)}</output>}
+      <label>Кадр <input type="number" min={1} max={8} value={previewFrame === undefined ? '' : previewFrame + 1}
+        onChange={(event) => setPreviewFrame(event.target.value ? Number(event.target.value) - 1 : undefined)} /></label>
+      <button type="button" onClick={() => {
+        const track = rootRef.current?.querySelector<HTMLElement>('.nora-frame-track');
+        const sprite = track?.closest<HTMLElement>('.nora-sprite');
+        if (!track) return;
+        const clock = Number(track.getAnimations()[0]?.currentTime ?? 0);
+        const duration = Number(track.dataset.duration);
+        const frames = Number(track.dataset.frames);
+        const index = previewFrame ?? (duration ? noraFrameAt(clock, frames, duration, track.dataset.loop === 'true') : 0);
+        setFrameSample(`Кадр ${Math.min(index + 1, frames)} з ${frames} · ${sprite?.dataset.loading ? 'завантаження' : 'готово'}`);
+      }}>Перевірити кадр</button>
+      {frameSample && <output>{frameSample}</output>}
       <label><input type="checkbox" checked={debugGeometry} onChange={(event) => setDebugGeometry(event.target.checked)} /> Межі розташування</label>
       {debugGeometry && <output>{geometry}</output>}
       <button type="button" onClick={() => petRef.current?.click()}>Меню Нори</button>

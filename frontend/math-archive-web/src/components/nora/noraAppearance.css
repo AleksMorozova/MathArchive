@@ -23,8 +23,3 @@
   background: linear-gradient(#eaf6fb 55%, #c2dae9 55%);
   clip-path: polygon(0 49%, 10% 49%, 10% 21%, 30% 21%, 30% 0, 73% 0, 73% 21%, 88% 21%, 88% 44%, 100% 44%, 100% 80%, 83% 80%, 83% 100%, 16% 100%, 16% 80%, 0 80%);
 }
-.nora-sprite .nora-costume,
-.nora-sprite .nora-costume-strip {
-  top: -12.5%;
-  height: 112.5%;
-}

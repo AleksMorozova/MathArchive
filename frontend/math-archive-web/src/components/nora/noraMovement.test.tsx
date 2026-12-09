@@ -106,7 +106,11 @@ describe('Nora movement', () => {
       await advance(600);
       const staleCompletion = handles[0].onfinish;
       let dialog: HTMLDialogElement | undefined;
-      if (event === 'resize') act(() => window.dispatchEvent(new Event('resize')));
+      if (event === 'resize') {
+        vi.mocked(Object.getOwnPropertyDescriptor(document.documentElement, 'clientWidth')!.get!).mockReturnValue(1800);
+        act(() => window.dispatchEvent(new Event('resize')));
+        await advance(20);
+      }
       if (event === 'search') rerender(<Harness busy />);
       if (event === 'navigation') rerender(<Harness scope="/about" />);
       if (event === 'modal') {
@@ -133,6 +137,26 @@ describe('Nora movement', () => {
       await advance(noraTiming.entry);
       expect(screen.getByRole('status')).toHaveTextContent('idle');
       expect(handles).toHaveLength(0);
+    });
+
+    it('returns from the currently painted position on ordinary input', async () => {
+      render(<Harness />);
+      await advance(noraTiming.entry);
+      await advance(600);
+      const moving = screen.getByTestId('mover');
+      moving.style.transform = 'matrix(1, 0, 0, 1, -24, 0)';
+      vi.stubGlobal('DOMMatrixReadOnly', class { m41 = -24; m42 = 0; });
+      const staleFinish = handles[0].onfinish;
+      act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab' })));
+      expect(screen.getByRole('status')).toHaveTextContent('walking right');
+      expect(moving.animate).toHaveBeenLastCalledWith(
+        [{ transform: 'translate3d(-24px, 0px, 0)' }, { transform: 'translate3d(0px, 0px, 0)' }],
+        expect.objectContaining({ duration: 400 })
+      );
+      await act(async () => staleFinish?.());
+      expect(screen.getByRole('status')).toHaveTextContent('walking right');
+      await act(async () => handles[1].onfinish?.());
+      expect(screen.getByRole('status')).toHaveTextContent('idle');
     });
 
     it('rejects movement when a zone has no clear path', async () => {

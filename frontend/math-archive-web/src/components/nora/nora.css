@@ -24,7 +24,8 @@
 }
 
 .nora-empty-slot > .empty-math { margin: 0; }
-.nora-empty-slot:has(> .nora) > .empty-math { display: none; }
+.nora-empty-slot:has(.nora) > .empty-math { display: none; }
+.nora-mount { display: contents; }
 
 .nora[data-placement='inline-empty-state'] {
   --nora-size: 76px;
@@ -74,48 +75,29 @@
   pointer-events: none;
 }
 
-.nora-sprite img,
-.nora-strip,
-.nora-art {
+.nora-art,
+.nora-frame-window,
+.nora-frame-track,
+.nora-frame-track > img {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
 }
-
 .nora-art {
   transform-origin: center var(--nora-ground, 92.58%);
   transform: translateY(var(--nora-ground-shift, 0%)) scale(var(--nora-scale, 1));
 }
-
-.nora-sprite:has(.nora-strip) img { visibility: hidden; }
-
-.nora-strip {
-  background-image: var(--nora-sheet);
-  background-size: calc(var(--nora-size) * var(--nora-frames)) 100%;
-  background-repeat: no-repeat;
-  animation: nora-frames var(--nora-duration) steps(var(--nora-frames), jump-none) infinite;
+.nora-frame-window { top: -12.5%; height: 112.5%; overflow: hidden; }
+.nora-frame-track { width: var(--nora-track-width); }
+.nora-frame-track > .nora-base-art { top: 11.111111%; height: 88.888889%; }
+.nora-frame-track[data-playing='true'] {
+  animation: nora-frames var(--nora-duration) steps(var(--nora-steps), jump-none) 1 forwards;
 }
-
-.nora-sprite[data-once='true'] .nora-strip {
-  animation: nora-frames var(--nora-duration) steps(var(--nora-frames), jump-none) forwards;
-}
-
-.nora-sprite[data-final-static='true'] .nora-strip {
-  animation:
-    nora-frames var(--nora-duration) steps(var(--nora-frames), jump-none) forwards,
-    nora-strip-end var(--nora-duration) steps(1, end) forwards;
-}
-
-.nora-sprite[data-final-static='true'] img {
-  animation: nora-static 0ms var(--nora-duration) forwards;
-}
-
+.nora-frame-track[data-playing='true'][data-loop='true'] { animation-iteration-count: infinite; }
+.nora-sprite[data-motion-paused='true'] .nora-frame-track { animation-play-state: paused; }
 .nora[data-state='empty'] .nora-sprite { animation: nora-tilt 520ms ease-in-out; }
-
-@keyframes nora-frames { to { background-position-x: 100%; } }
-@keyframes nora-static { to { visibility: visible; } }
-@keyframes nora-strip-end { to { visibility: hidden; } }
+@keyframes nora-frames { to { transform: translateX(var(--nora-last-frame)); } }
 @keyframes nora-tilt { 50% { transform: rotate(-5deg); } }
 
 .nora-message {
@@ -152,7 +134,7 @@
   align-items: end;
   padding-top: 18px;
 }
-.nora-zone:empty { display: none; }
+.nora-zone:not(:has(.nora)) { display: none; }
 .nora-home-zone {
   width: min(100%, 290px);
   margin-inline-start: auto;
@@ -206,8 +188,6 @@
   .nora-hold { transition: none; }
   .nora-sprite,
   .nora-sprite img { animation: none !important; transition: none; transform: none; }
-  .nora-sprite:has(.nora-strip) img { visibility: visible; }
-  .nora-strip,
   .nora-heart { display: none; }
 }
 

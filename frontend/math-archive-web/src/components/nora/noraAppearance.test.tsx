@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { defaultNoraSettings } from '../../api/noraApi';
 import { Nora as Mascot } from './Nora';
 import type { ComponentProps } from 'react';
@@ -8,13 +8,14 @@ import { useNoraMaterialHistory } from './useNoraMaterialHistory';
 import { NoraSeasonalEffect } from './NoraAccessory';
 import { NoraSprite } from './NoraSprite';
 import { clearObsoleteVisitorSettings, resolveAppearance } from './noraAppearance';
-import { noraAnimationNames } from './noraAnimations';
+import * as assets from './noraAnimations';
 
 function Nora(props: Omit<ComponentProps<typeof Mascot>, 'history'>) {
   return <Mascot {...props} history={useNoraMaterialHistory()} />;
 }
 
 describe('Nora appearance', () => {
+  afterEach(() => vi.restoreAllMocks());
   it.each([
     ['2026-11-30T21:59:59Z', 'autumn'], ['2026-11-30T22:00:00Z', 'winter'],
     ['2026-12-23T21:59:59Z', 'winter'], ['2026-12-23T22:00:00Z', 'christmas'],
@@ -49,11 +50,12 @@ describe('Nora appearance', () => {
     expect(localStorage.getItem('mathArchiveNoraLearningSettings')).toBe('{"version":1,"enabled":true}');
   });
 
-  it.each(noraAnimationNames)('provides a reduced-motion costume for %s', (pose) => {
+  it.each(assets.noraAnimationNames)('provides a reduced-motion costume for %s', (pose) => {
+    vi.spyOn(assets, 'isNoraImageReady').mockReturnValue(true);
     const { container, rerender } = render(<NoraSprite appearance="winter" pose={pose} reducedMotion seasonalEffects={false} />);
     const costume = container.querySelector('.nora-costume');
     expect(costume?.getAttribute('src')).toMatch(/^data:image\/svg\+xml,/);
-    expect(container.querySelector('.nora-strip')).toBeNull();
+    expect(container.querySelector('[data-playing]')).toBeNull();
     expect(container.querySelector('.nora-snow-patch')).toBeNull();
     const winter = costume?.getAttribute('src');
     rerender(<NoraSprite appearance="christmas" pose={pose} reducedMotion />);
@@ -61,6 +63,7 @@ describe('Nora appearance', () => {
   });
 
   it('keeps the costume but omits petting effects when motion is reduced', () => {
+    vi.spyOn(assets, 'isNoraImageReady').mockReturnValue(true);
     const { container } = render(<>
       <NoraSprite appearance="winter" pose="idle" reducedMotion />
       <NoraSeasonalEffect appearance="winter" reducedMotion />
