@@ -11,10 +11,14 @@ const poseAdjustments: Partial<Record<NoraAnimation, { scale: number; ground: nu
   turning: { scale: 1.12, ground: 240 },
   curious: { scale: 1.20, ground: 246 },
   peeking: { scale: 1, ground: 243 },
-  'falling-asleep': { scale: 1, ground: 237 },
-  sleeping: { scale: 1, ground: 243 },
-  waking: { scale: 1, ground: 243 }
+  sleeping: { scale: 1, ground: 243 }
 };
+
+// Vertical pixel shifts baked into the two grounded transition sheets and their final static cells.
+export const transitionOffsets = {
+  'falling-asleep': [-4, -4, 1, 1, 5, 4],
+  waking: [11, 12, 6, 4, -8, -8]
+} as const;
 
 export function noraAnimation(pose: NoraPose) {
   const name = pose === 'empty' || pose === 'error' ? 'idle' : pose;
@@ -31,33 +35,51 @@ export function noraDuration(animation: NoraAnimation) {
   return manifest.animations[animation].durationMs;
 }
 
+const urls = import.meta.glob<string>('./sprites/*.png', { eager: true, query: '?url', import: 'default' });
+
 export function noraAsset(file: string) {
-  return `${import.meta.env.BASE_URL}nora/${file}`;
+  return urls[`./sprites/${file}`];
 }
 
-const loading = new Map<NoraAnimation, Promise<boolean>>();
-const ready = new Set<NoraAnimation>();
+const loading = new Map<string, Promise<boolean>>();
+const ready = new Set<string>();
 
-export function isNoraAnimationReady(pose: NoraPose) {
-  return pose !== 'empty' && pose !== 'error' && ready.has(pose);
+export function isNoraImageReady(url: string) {
+  return ready.has(url);
+}
+
+export function decodeNoraImage(url: string, width: number, height: number) {
+  const cached = loading.get(url);
+  if (cached) return cached;
+  const promise = new Promise<boolean>((resolve) => {
+    const image = new Image();
+    image.onload = async () => {
+      if (image.naturalWidth !== width || image.naturalHeight !== height) {
+        resolve(false);
+        return;
+      }
+      try {
+        await image.decode?.();
+        ready.add(url);
+        resolve(true);
+      } catch { resolve(false); }
+    };
+    image.onerror = () => resolve(false);
+    image.src = url;
+  });
+  loading.set(url, promise);
+  void promise.then((success) => { if (!success) loading.delete(url); });
+  return promise;
 }
 
 export function loadNoraAnimation(animation: NoraAnimation) {
-  const cached = loading.get(animation);
-  if (cached) return cached;
   const { file, frames } = manifest.animations[animation];
-  const promise = new Promise<boolean>((resolve) => {
-    const image = new Image();
-    image.onload = () => {
-      const valid = image.naturalWidth === frames * manifest.frameWidth && image.naturalHeight === manifest.frameHeight;
-      if (valid) ready.add(animation);
-      resolve(valid);
-    };
-    image.onerror = () => resolve(false);
-    image.src = noraAsset(file);
-  });
-  loading.set(animation, promise);
-  return promise;
+  return decodeNoraImage(noraAsset(file), frames * manifest.frameWidth, manifest.frameHeight);
+}
+
+export function noraFrameAt(elapsed: number, frames: number, duration: number, loop: boolean) {
+  const time = loop ? Math.max(0, elapsed) % duration : Math.max(0, elapsed);
+  return Math.min(frames - 1, Math.floor(time * frames / duration));
 }
 
 export const noraAnimationNames = Object.keys(manifest.animations) as NoraAnimation[];

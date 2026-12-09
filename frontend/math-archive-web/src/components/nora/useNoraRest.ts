@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { loadNoraAnimation, noraDuration, type NoraAnimation } from './noraAnimations';
 
-export function useNoraRest(sleeping: boolean, enabled: boolean, scope: string) {
+export function useNoraRest(sleeping: boolean, enabled: boolean, scope: string, prepare = loadNoraAnimation) {
   const wasSleeping = useRef(false);
   const [phase, setPhase] = useState<NoraAnimation | null>(null);
 
@@ -19,18 +19,22 @@ export function useNoraRest(sleeping: boolean, enabled: boolean, scope: string) 
     } else if (sleeping) {
       wasSleeping.current = true;
       setPhase('falling-asleep');
-      void loadNoraAnimation('falling-asleep').then((available) => {
+      void prepare('falling-asleep').then((available) => {
         if (!current) return;
         if (!available) {
           setPhase('sleeping');
           return;
         }
-        timer = window.setTimeout(() => setPhase('sleeping'), noraDuration('falling-asleep'));
+        void prepare('sleeping');
+        timer = window.setTimeout(() => {
+          setPhase('sleeping');
+          void prepare('waking');
+        }, noraDuration('falling-asleep'));
       });
     } else if (wasSleeping.current) {
       wasSleeping.current = false;
       setPhase('waking');
-      void loadNoraAnimation('waking').then((available) => {
+      void prepare('waking').then((available) => {
         if (!current) return;
         if (!available) { setPhase(null); return; }
         timer = window.setTimeout(() => setPhase(null), noraDuration('waking'));
@@ -42,7 +46,7 @@ export function useNoraRest(sleeping: boolean, enabled: boolean, scope: string) 
       current = false;
       window.clearTimeout(timer);
     };
-  }, [enabled, scope, sleeping]);
+  }, [enabled, scope, sleeping, prepare]);
 
   return phase;
 }

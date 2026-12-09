@@ -90,7 +90,7 @@ export function AdminNoraPage() {
         <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'minmax(220px, 1fr) 1fr' }, gap: 3, mt: 2 }}>
           <Box sx={{ position: 'relative', display: 'grid', placeItems: 'center', minHeight: 270,
             bgcolor: 'action.hover', borderRadius: 3, overflow: 'hidden', '--nora-size': 'min(220px, 64vw)' }}>
-            <NoraSprite key={`${effectiveAppearance}:${pose}:${replay}`} pose={pose} appearance={effectiveAppearance}
+            <NoraSprite replay={replay} pose={pose} appearance={effectiveAppearance}
               reducedMotion={reducedMotion} seasonalEffects={current.seasonalEffectsEnabled} />
             {pose === 'happy' && current.seasonalEffectsEnabled && <NoraSeasonalEffect key={replay} appearance={effectiveAppearance} reducedMotion={reducedMotion} />}
           </Box>

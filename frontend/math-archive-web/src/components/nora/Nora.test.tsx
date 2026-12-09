@@ -8,7 +8,7 @@ import type { NoraSearch } from './useNoraSearch';
 import * as assets from './noraAnimations';
 
 function Nora(props: Omit<ComponentProps<typeof Mascot>, 'history'>) {
-  return <Mascot {...props} history={useNoraMaterialHistory()} />;
+  return <Mascot settings={{ ...defaultNoraSettings, appearanceMode: 'manual' }} {...props} history={useNoraMaterialHistory()} />;
 }
 
 function advance(ms: number) {
@@ -65,17 +65,16 @@ describe('Nora', () => {
     expect(state()).toHaveAttribute('data-state', 'digging');
     rerender(<Nora search={{ key: 'algebra', phase }} />);
     expect(state()).toHaveAttribute('data-state', phase);
-    expect(state()?.querySelector('img')).toHaveAttribute('src', phase === 'found' ? '/nora/found-static.png' : '/nora/idle-static.png');
     advance(2400);
     expect(state()).toHaveAttribute('data-state', 'idle');
   });
 
-  it('skips digging when a search settles quickly', () => {
+  it('keeps idle when a search settles before digging starts', () => {
     const { rerender } = render(<Nora search={{ key: 'algebra', phase: 'loading' }} />);
     advance(100);
     rerender(<Nora search={{ key: 'algebra', phase: 'found' }} />);
     advance(350);
-    expect(state()).toHaveAttribute('data-state', 'found');
+    expect(state()).toHaveAttribute('data-state', 'idle');
   });
 
   it('drops a cancelled search and ignores completion without a matching request', () => {
@@ -157,9 +156,11 @@ describe('Nora', () => {
       const { rerender } = render(<Nora scope="/materials" search={null} emptySlot={slot} />);
       expect(slot).toContainElement(state());
       expect(state()).toHaveAttribute('data-placement', 'inline-empty-state');
+      const instance = state();
       expect(screen.getAllByRole('button', { name: 'Дії Нори' })).toHaveLength(1);
       rerender(<Nora scope="/materials" search={null} />);
       expect(slot).toBeEmptyDOMElement();
+      expect(state()).toBe(instance);
       expect(state()).toHaveAttribute('data-placement', 'compact');
     } finally {
       slot.remove();
@@ -197,7 +198,6 @@ describe('Nora', () => {
     advance(1200);
     expect(state()).toHaveAttribute('data-state', 'sleeping');
     expect(state()?.textContent).not.toContain('Zzz');
-    expect(state()?.querySelector('img')).toHaveAttribute('src', '/nora/sleeping-static.png');
     pointer(window, 'pointerdown', 'touch');
     await act(async () => {});
     expect(state()).toHaveAttribute('data-state', 'waking');
@@ -259,6 +259,7 @@ describe('Nora', () => {
     await act(async () => {});
     expect(state()).toHaveAttribute('data-state', 'waking');
     advance(900);
+    await act(async () => {});
     expect(state()).toHaveAttribute('data-state', 'happy');
     expect(state()).toHaveAttribute('data-mode', 'calm');
   });

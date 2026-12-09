@@ -4,10 +4,12 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { defaultNoraSettings, noraSettingsQuery } from '../../api/noraApi';
 import { httpClient } from '../../api/httpClient';
 import { AdminNoraPage } from './AdminNoraPage';
+import * as noraAssets from '../../components/nora/noraAnimations';
 
 afterEach(() => vi.restoreAllMocks());
 
 it('previews a draft while disabled, cancels locally, and publishes only on save', async () => {
+  vi.spyOn(noraAssets, 'isNoraImageReady').mockReturnValue(true);
   const initial = { ...defaultNoraSettings, isEnabled: false, appearanceMode: 'manual', updatedAt: null } as const;
   vi.spyOn(httpClient, 'get').mockResolvedValue({ data: initial });
   const put = vi.spyOn(httpClient, 'put').mockImplementation(async (_path, settings) => ({ data: settings }));

@@ -1,4 +1,4 @@
-import type { NoraPose } from './noraAnimations';
+import { transitionOffsets, type NoraPose } from './noraAnimations';
 import type { Appearance } from './noraAppearance';
 import './noraAppearance.css';
 
@@ -45,30 +45,22 @@ function collar(appearance: Appearance, isResting: boolean) {
 
 const sheets = new Map<string, string>();
 
-function costumeSheet(appearance: Exclude<Appearance, 'default'>, pose: NoraPose, animated: boolean, staticFile: string) {
+export function costumeSheet(appearance: Appearance, pose: NoraPose, animated: boolean, staticFile: string) {
+  if (appearance === 'default') return undefined;
   const key = `${appearance}:${pose}:${animated ? 'strip' : staticFile}`;
   const cached = sheets.get(key);
   if (cached) return cached;
   const name = pose === 'empty' || pose === 'error' || (!animated && staticFile === 'idle-static.png') ? 'idle' : pose;
   const anchors: readonly Frame[] = animated ? frames[name] : [frames[name][staticFrames[name] ?? 0]];
   const isResting = name === 'sleeping' || name === 'digging';
+  const offsets = name === 'waking' || name === 'falling-asleep' ? transitionOffsets[name] : undefined;
   const art = anchors.map(([hx, hy, nx, ny, angle = 0, scale = 1], index) =>
-    `<svg x="${index * 128}" y="-16" width="128" height="144" viewBox="0 -16 128 144" overflow="hidden">${name === 'peeking' ? '<clipPath id="peek' + index + '"><path d="M34 0h94v128H34z"/></clipPath>' : ''}<g${name === 'peeking' ? ' clip-path="url(#peek' + index + ')"' : ''}><g transform="translate(${hx} ${hy}) scale(${scale})">${hat(appearance)}</g><g transform="translate(${nx} ${ny}) rotate(${angle}) scale(${scale})">${collar(appearance, isResting)}</g></g></svg>`
+    `<svg x="${index * 128}" y="-16" width="128" height="144" viewBox="0 -16 128 144" overflow="hidden">${name === 'peeking' ? '<clipPath id="peek' + index + '"><path d="M34 0h94v128H34z"/></clipPath>' : ''}<g${name === 'peeking' ? ' clip-path="url(#peek' + index + ')"' : ''} transform="translate(0 ${(offsets?.[animated ? index : offsets.length - 1] ?? 0) / 2})"><g transform="translate(${hx} ${hy}) scale(${scale})">${hat(appearance)}</g><g transform="translate(${nx} ${ny}) rotate(${angle}) scale(${scale})">${collar(appearance, isResting)}</g></g></svg>`
   ).join('');
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${anchors.length * 256}" height="288" viewBox="0 -16 ${anchors.length * 128} 144" shape-rendering="crispEdges">${art}</svg>`;
   const url = `data:image/svg+xml,${encodeURIComponent(svg)}`;
   sheets.set(key, url);
   return url;
-}
-
-export function NoraAccessory({ appearance, pose, animated, staticFile }: {
-  appearance: Appearance; pose: NoraPose; animated: boolean; staticFile: string;
-}) {
-  if (appearance === 'default') return null;
-  return <>
-    <img className="nora-costume" src={costumeSheet(appearance, pose, false, staticFile)} alt="" />
-    {animated && <span className="nora-strip nora-costume-strip" style={{ backgroundImage: `url("${costumeSheet(appearance, pose, true, staticFile)}")` }} />}
-  </>;
 }
 
 const effects = { winter: 'snow', christmas: 'sparkle', spring: 'petal', summer: 'sun', autumn: 'leaf' } as const;
