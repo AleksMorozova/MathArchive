@@ -24,6 +24,7 @@ const TestEditorPage = lazy(() => import('./pages/testing/AdminTests').then(m =>
 const TestStatisticsPage = lazy(() => import('./pages/testing/TestStatistics').then(m => ({ default: m.TestStatisticsPage })));
 const AdminAttemptPage = lazy(() => import('./pages/testing/TestStatistics').then(m => ({ default: m.AdminAttemptPage })));
 const AdminLayout = lazy(() => import('./layouts/AdminLayout').then((module) => ({ default: module.AdminLayout })));
+const AdminNoraPage = lazy(() => import('./pages/admin/AdminNoraPage').then((module) => ({ default: module.AdminNoraPage })));
 const AdminDocumentsPage = lazy(() => import('./pages/admin/AdminDocumentsPage').then((module) => ({ default: module.AdminDocumentsPage })));
 const AdminDocumentOrderPage = lazy(() => import('./pages/admin/AdminDocumentOrderPage').then((module) => ({ default: module.AdminDocumentOrderPage })));
 const DocumentFormPage = lazy(() => import('./pages/admin/DocumentFormPage').then((module) => ({ default: module.DocumentFormPage })));
@@ -84,6 +85,7 @@ const router = createBrowserRouter([
       { path: 'tests/statistics', element: <TestStatisticsPage /> },
       { path: 'tests/attempts/:id', element: <AdminAttemptPage /> },
       { path: 'storage', element: <AdminStoragePage /> },
+      { path: 'nora', element: <AdminNoraPage /> },
       { path: 'analytics', element: <AnalyticsPage /> },
       { path: 'ai-usage', element: <AiUsagePage /> },
       { path: 'assistant', element: <AssistantAdminPage /> },

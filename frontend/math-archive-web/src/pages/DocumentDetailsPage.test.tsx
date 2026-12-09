@@ -1,11 +1,12 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { MemoryRouter, Outlet, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { StrictMode } from 'react';
 import { authStorage } from '../api/authStorage';
 import { downloadDocument, getDocumentFile } from '../api/documentsApi';
 import { DocumentCard } from '../components/DocumentCard';
+import type { NoraOutlet } from '../components/nora/useNoraSearch';
 import { DocumentDetailsPage } from './DocumentDetailsPage';
 import { useDocument } from '../hooks/useDocuments';
 import type { DocumentDto } from '../types/documents';
@@ -78,17 +79,23 @@ describe('DocumentDetailsPage', () => {
 
   it.each(['card', 'details'] as const)('records one download from the %s download button even when analytics fails', async (location) => {
     const user = userEvent.setup();
+    const reactToDownload = vi.fn();
     const document = { ...createDocument(), id: '078cbdd3-15e5-4871-9abc-9c0fadf6a594' };
     useDocumentMock.mockReturnValue({ isLoading: false, isError: false, data: document } as unknown as ReturnType<typeof useDocument>);
     vi.mocked(downloadDocument).mockReturnValue(new Promise(() => undefined));
     render(<StrictMode><MemoryRouter initialEntries={[`/materials/${document.id}`]}>
-      {location === 'card' ? <DocumentCard document={document} /> : <Routes><Route path="/materials/:id" element={<DocumentDetailsPage />} /></Routes>}
+      <Routes>
+        <Route element={<Outlet context={{ reactToDownload }} />}>
+          <Route path="/materials/:id" element={location === 'card' ? <DocumentCard document={document} /> : <DocumentDetailsPage />} />
+        </Route>
+      </Routes>
     </MemoryRouter></StrictMode>);
     const button = screen.getByRole('button', { name: location === 'card' ? 'Завантажити' : 'Завантажити файл' });
     expect(fetch).not.toHaveBeenCalled();
     await user.dblClick(button);
     expect(downloadDocument).toHaveBeenCalledTimes(1);
     expect(downloadDocument).toHaveBeenCalledWith(document.id);
+    expect(reactToDownload).toHaveBeenCalledTimes(1);
     expect(button).toBeDisabled();
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(JSON.parse(vi.mocked(fetch).mock.calls[0][1]!.body as string)).toEqual({
@@ -188,13 +195,21 @@ describe('DocumentDetailsPage', () => {
       data: { ...createDocument(), contentType: 'application/pdf' }
     } as unknown as ReturnType<typeof useDocument>);
 
-    renderDetailsPage();
-
+    const setPreviewOpen = vi.fn();
+    const outlet = { setPreviewOpen, reportSearch: vi.fn(), setEmptySlot: vi.fn(), reactToDownload: vi.fn() } satisfies NoraOutlet;
+    const page = render(<MemoryRouter initialEntries={['/materials/document-id']}><Routes>
+      <Route element={<Outlet context={outlet} />}>
+        <Route path="/materials/:id" element={<DocumentDetailsPage />} />
+      </Route>
+    </Routes></MemoryRouter>);
     await waitFor(() => expect(getDocumentFile).toHaveBeenCalledWith('document-id', expect.any(AbortSignal)));
     expect(createObjectUrl).toHaveBeenCalledWith(previewBlob);
+    expect(setPreviewOpen).toHaveBeenLastCalledWith(true);
 
     await user.click(screen.getByRole('button', { name: 'Завантажити файл' }));
     expect(downloadDocument).toHaveBeenCalledWith('document-id');
+    page.unmount();
+    expect(setPreviewOpen).toHaveBeenLastCalledWith(false);
   });
 
   it('preserves material filters when returning from details', async () => {

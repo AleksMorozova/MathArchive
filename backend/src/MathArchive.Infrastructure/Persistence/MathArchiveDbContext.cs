@@ -16,5 +16,11 @@ public sealed class MathArchiveDbContext(DbContextOptions<MathArchiveDbContext> 
         MathArchive.Infrastructure.Assistant.AssistantModel.Configure(modelBuilder);
         modelBuilder.ApplyConfiguration(new AnalyticsEventConfiguration());
         modelBuilder.ApplyConfiguration(new AiUsageRecordConfiguration());
+        var nora = modelBuilder.Entity<MathArchive.Domain.Nora.NoraSettings>();
+        nora.ToTable("nora_settings");
+        nora.Property(x => x.Id).ValueGeneratedNever();
+        nora.Property(x => x.AppearanceMode).HasMaxLength(12);
+        nora.Property(x => x.SelectedAppearance).HasMaxLength(12);
+        nora.Property(x => x.BehaviorMode).HasMaxLength(8);
     }
 }

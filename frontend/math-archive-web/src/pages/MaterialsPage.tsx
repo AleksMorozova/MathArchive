@@ -9,6 +9,7 @@ import { AnimatedCounter } from '../components/AnimatedCounter';
 import { DocumentCard } from '../components/DocumentCard';
 import { EmptyState, ErrorState } from '../components/StateView';
 import { FiltersBar } from '../components/FiltersBar';
+import { useNoraOutlet, useNoraSearch, type NoraSearch } from '../components/nora/useNoraSearch';
 import { useInfiniteDocuments } from '../hooks/useDocuments';
 import type { DocumentFilters } from '../types/documents';
 import { Seo } from '../seo/Seo';
@@ -32,7 +33,15 @@ export function MaterialsPage() {
   }), [classFilter, topicFilter, trainerFilter]);
 
   const documents = useInfiniteDocuments(filters);
+  const nora = useNoraOutlet();
   const nextPageFailed = documents.isFetchNextPageError;
+  let noraPhase: NoraSearch['phase'] | null = null;
+  if ((classFilter || topicFilter || trainerFilter) && topicInput.trim() === topicFilter && documents.fetchStatus !== 'paused') {
+    if (documents.isFetching && !documents.data) noraPhase = 'loading';
+    else if (documents.isError && !nextPageFailed) noraPhase = 'error';
+    else if (documents.data) noraPhase = documents.data.pages[0]?.items.length ? 'found' : 'empty';
+  }
+  useNoraSearch(JSON.stringify([classFilter, topicFilter, trainerFilter]), noraPhase, documents.errorUpdateCount);
   const animatedData = useMotionResults(documents.data);
   const visibleData = documents.isError ? documents.data : animatedData;
   const loadMoreRef = useRef<HTMLDivElement | null>(null);
@@ -126,9 +135,10 @@ export function MaterialsPage() {
               Знайдіть контрольні, самостійні роботи та теоретичні матеріали.
             </Typography>
           </Stack>
-          <Stack direction="row" gap={1} sx={{ mb: 2 }}>
+          <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap" sx={{ mb: 2 }}>
             <Button variant={!trainerFilter ? 'contained' : 'outlined'} onClick={() => updateFilters({ documentType: '' })}>Усі матеріали</Button>
             <Button variant={trainerFilter ? 'contained' : 'outlined'} onClick={() => updateFilters({ documentType: 'InteractiveTrainer' })}>Тренажери</Button>
+            {nora?.setHomeSlot && <div ref={nora.setHomeSlot} className="nora-zone nora-materials-zone" />}
           </Stack>
           <FiltersBar
             filters={{ ...filters, topic: topicInput }}
@@ -183,7 +193,9 @@ export function MaterialsPage() {
                   </Grid>
                 ))}
               </Grid>
-            {loadedDocuments.length === 0 && <EmptyState />}
+            {loadedDocuments.length === 0 && (
+              <EmptyState decorationRef={!documents.isError ? nora?.setEmptySlot : undefined} />
+            )}
             {nextPageFailed && <ErrorState title="Не вдалося завантажити наступні матеріали" message="Уже завантажені матеріали доступні вище." action={retryButton(true)} />}
             <Box ref={loadMoreRef} sx={{ minHeight: 1 }} aria-hidden="true" />
             {!documents.hasNextPage && loadedDocuments.length > 0 && (

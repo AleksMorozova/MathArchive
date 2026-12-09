@@ -4,8 +4,9 @@ import { httpClient } from '../api/httpClient';
 import { queryKeys } from '../api/queryKeys';
 import { ApiError, getApiErrorMessage } from '../api/apiErrors';
 import { LoadingState } from './StateView';
+import { useEffect } from 'react';
 
-export function TrainerFrame({ id, title }: { id: string; title: string }) {
+export function TrainerFrame({ id, title, onReady }: { id: string; title: string; onReady?: () => void }) {
   const query = useQuery({
     queryKey: queryKeys.trainer(id),
     queryFn: async ({ signal }) => {
@@ -20,6 +21,10 @@ export function TrainerFrame({ id, title }: { id: string; title: string }) {
     },
     retry: false
   });
+  const ready = Boolean(query.data && !query.isError);
+  useEffect(() => {
+    if (ready) onReady?.();
+  }, [ready, onReady]);
   if (query.isPending) return <LoadingState text="Завантажуємо тренажер…" />;
   if (query.isError) return <Alert severity="error">{getApiErrorMessage(query.error, 'Тренажер тимчасово недоступний. Перевірте налаштування окремого джерела.')}</Alert>;
   return <Box component="iframe" title={title} src={query.data} sandbox="allow-scripts" referrerPolicy="no-referrer"

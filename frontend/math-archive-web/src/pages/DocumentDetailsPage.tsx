@@ -2,7 +2,7 @@ import { TrainerFrame } from '../components/TrainerFrame';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import { DownloadFeedback, useDownloadFeedback } from '../components/DownloadFeedback';
 import { Alert, Box, Breadcrumbs, Button, Chip, Container, Link as MuiLink, Stack, Typography } from '@mui/material';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import { trackEvent } from '../api/analyticsApi';
 import { buildApiUrl } from '../api/apiConfig';
@@ -16,21 +16,65 @@ import { useDocument } from '../hooks/useDocuments';
 import { fileExtension, formatDate, formatFileSize } from '../utils/format';
 import { Seo } from '../seo/Seo';
 import { getDocumentSeo } from '../seo/seoConfig';
+import { useNoraOutlet } from '../components/nora/useNoraSearch';
+import { materialMetadata } from '../components/nora/noraMaterials';
 
 export function DocumentDetailsPage() {
   const { id } = useParams();
   const location = useLocation();
+  const fromNoraHistory = location.state?.fromNoraHistory === true;
+  const nora = useNoraOutlet();
   const backTo = location.state?.from ?? '/materials';
   const query = useDocument(id ?? '');
+  const refetchDocument = query.refetch;
   const document = query.data;
+  const setPreviewOpen = nora?.setPreviewOpen;
+  const isTrainer = document?.documentType === 'InteractiveTrainer';
+  const reportMaterial = nora?.reportMaterial;
   const isAdmin = authStorage.isAuthenticated();
   const canPreview = Boolean(document && (document.contentType === 'application/pdf' || document.contentType.startsWith('image/')));
   const [downloadError, setDownloadError] = useState('');
   const [previewUrl, setPreviewUrl] = useState('');
   const [previewError, setPreviewError] = useState('');
+  const readerOpen = isTrainer || (canPreview && Boolean(previewUrl));
+  useLayoutEffect(() => {
+    if (!readerOpen) return;
+    setPreviewOpen?.(true);
+    return () => setPreviewOpen?.(false);
+  }, [readerOpen, setPreviewOpen]);
   const [isDownloading, setIsDownloading] = useState(false);
   const downloadFeedback = useDownloadFeedback();
   const trackedPreview = useRef('');
+  const viewed = useRef('');
+  const [verifiedHistoryVisit, setVerifiedHistoryVisit] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!fromNoraHistory || !id) return;
+    let active = true;
+    // A history link can navigate to the same URL while its query is still mounted.
+    void refetchDocument({ cancelRefetch: false }).then((result) => {
+      if (active && result.isSuccess) setVerifiedHistoryVisit(location.key);
+    });
+    return () => { active = false; };
+  }, [fromNoraHistory, id, location.key, refetchDocument]);
+
+  const reportView = useCallback(() => {
+    if (!document || query.isError || (fromNoraHistory && verifiedHistoryVisit !== location.key)) return;
+    const key = `${location.key}:${document.id}`;
+    if (viewed.current === key) return;
+    viewed.current = key;
+    reportMaterial?.({ action: 'view', material: materialMetadata(document) });
+  }, [document, fromNoraHistory, location.key, query.isError, reportMaterial, verifiedHistoryVisit]);
+
+  useEffect(() => {
+    if (!isTrainer) reportView();
+  }, [isTrainer, reportView]);
+
+  const historyUnavailable = fromNoraHistory && query.isError && isApiError(query.error) &&
+    [403, 404, 410].includes(query.error.status ?? 0);
+  useEffect(() => {
+    if (historyUnavailable && id) reportMaterial?.({ action: 'unavailable', documentId: id });
+  }, [historyUnavailable, id, reportMaterial]);
 
   useEffect(() => {
     if (!document || !canPreview) {
@@ -73,11 +117,16 @@ export function DocumentDetailsPage() {
   }, [canPreview, document, location.key]);
 
   if (query.isLoading) return <LoadingState />;
+  if (historyUnavailable) return <Container maxWidth="lg" className="page-section">
+    <ErrorState title="Цей матеріал більше недоступний." message="Запис можна прибрати у вкладці «Наші пригоди»."
+      action={<Button component={Link} to="/materials">До матеріалів</Button>} />
+  </Container>;
   if (query.isError) return <DocumentErrorState error={query.error} />;
   if (!document) return <ErrorState />;
 
   const handleDownload = async () => {
     if (isDownloading) return;
+    nora?.reactToDownload();
     trackEvent('DocumentDownload', document.id);
     setDownloadError('');
     downloadFeedback.reset();
@@ -130,7 +179,8 @@ export function DocumentDetailsPage() {
           </Stack>
         </Box>
         {document.documentType === 'InteractiveTrainer' && document.trainerPublished === false && <Alert severity="info">Чернетка. Тренажер стане доступним після публікації.</Alert>}
-        {document.documentType === 'InteractiveTrainer' && document.trainerPublished !== false && <TrainerFrame id={document.id} title={document.title} />}
+        {document.documentType === 'InteractiveTrainer' && document.trainerPublished !== false &&
+          <TrainerFrame id={document.id} title={document.title} onReady={reportView} />}
         {previewError && <Alert severity="error">{previewError}</Alert>}
         {canPreview && previewUrl && (
           <Box className="preview-frame">

@@ -7,6 +7,9 @@ import BarChartIcon from '@mui/icons-material/BarChart';
 import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome';
 import DataUsageIcon from '@mui/icons-material/DataUsage';
 import AutoFixHighIcon from '@mui/icons-material/AutoFixHigh';
+import AssignmentTurnedInIcon from '@mui/icons-material/AssignmentTurnedIn';
+import GroupIcon from '@mui/icons-material/Group';
+import PetsIcon from '@mui/icons-material/Pets';
 import { Box, Button, Drawer, IconButton, Stack, Typography } from '@mui/material';
 import { useState } from 'react';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
@@ -49,8 +52,9 @@ export function AdminLayout() {
       </Button>
       <Button component={NavLink} to="/admin/assistant" end startIcon={<AutoAwesomeIcon />} onClick={() => setOpen(false)}>AI-помічник</Button>
       <Button component={NavLink} to="/admin/assistant/statistics" end startIcon={<BarChartIcon />} onClick={() => setOpen(false)}>Статистика AI-помічника</Button>
-      <Button component={NavLink} to="/admin/tests" onClick={() => setOpen(false)}>Тести</Button>
-      <Button component={NavLink} to="/admin/students" onClick={() => setOpen(false)}>Учні</Button>
+      <Button component={NavLink} to="/admin/tests" startIcon={<AssignmentTurnedInIcon />} onClick={() => setOpen(false)}>Тести</Button>
+      <Button component={NavLink} to="/admin/students" startIcon={<GroupIcon />} onClick={() => setOpen(false)}>Учні</Button>
+      <Button component={NavLink} to="/admin/nora" startIcon={<PetsIcon />} onClick={() => setOpen(false)}>Нора</Button>
       <Button startIcon={<LogoutIcon />} onClick={signOut}>Вийти</Button>
     </Stack>
   );

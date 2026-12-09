@@ -1,0 +1,228 @@
+.nora-footer {
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-inline-end: max(16px, env(safe-area-inset-right));
+}
+
+.nora {
+  --nora-size: 104px;
+  position: relative;
+  display: grid;
+  justify-items: end;
+  align-content: end;
+  min-width: var(--nora-size);
+  min-height: var(--nora-size);
+  flex-shrink: 0;
+}
+
+.nora-empty-slot {
+  display: grid;
+  place-items: center;
+  height: 76px;
+  margin-bottom: 12px;
+}
+
+.nora-empty-slot > .empty-math { margin: 0; }
+.nora-empty-slot:has(> .nora) > .empty-math { display: none; }
+
+.nora[data-placement='inline-empty-state'] {
+  --nora-size: 76px;
+  justify-items: center;
+}
+
+.nora-pet {
+  position: relative;
+  display: block;
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.nora-position { position: relative; }
+.nora-facing { display: block; }
+.nora-facing[data-facing='left'] { transform: scaleX(-1); }
+.nora[data-behaviour='peeking'] .nora-facing { transform: translateX(var(--nora-peek-offset, 0px)); }
+.nora[data-behaviour='peeking'] .nora-pet::before { opacity: 0; }
+.nora[data-behaviour='peeking'] .nora-pet { pointer-events: none; }
+
+.nora-pet::before {
+  content: '';
+  position: absolute;
+  inset: auto 18% 6% 18%;
+  height: 11%;
+  background: radial-gradient(ellipse, rgb(8 43 89 / 14%), transparent 72%);
+  pointer-events: none;
+}
+
+.nora-pet:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+
+.nora-sprite {
+  display: block;
+  position: relative;
+  width: var(--nora-size);
+  height: var(--nora-size);
+  image-rendering: pixelated;
+  transform: rotate(var(--nora-look, 0deg));
+  transform-origin: center 92%;
+  transition: transform 160ms ease-out;
+  pointer-events: none;
+}
+
+.nora-sprite img,
+.nora-strip,
+.nora-art {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.nora-art {
+  transform-origin: center var(--nora-ground, 92.58%);
+  transform: translateY(var(--nora-ground-shift, 0%)) scale(var(--nora-scale, 1));
+}
+
+.nora-sprite:has(.nora-strip) img { visibility: hidden; }
+
+.nora-strip {
+  background-image: var(--nora-sheet);
+  background-size: calc(var(--nora-size) * var(--nora-frames)) 100%;
+  background-repeat: no-repeat;
+  animation: nora-frames var(--nora-duration) steps(var(--nora-frames), jump-none) infinite;
+}
+
+.nora-sprite[data-once='true'] .nora-strip {
+  animation: nora-frames var(--nora-duration) steps(var(--nora-frames), jump-none) forwards;
+}
+
+.nora-sprite[data-final-static='true'] .nora-strip {
+  animation:
+    nora-frames var(--nora-duration) steps(var(--nora-frames), jump-none) forwards,
+    nora-strip-end var(--nora-duration) steps(1, end) forwards;
+}
+
+.nora-sprite[data-final-static='true'] img {
+  animation: nora-static 0ms var(--nora-duration) forwards;
+}
+
+.nora[data-state='empty'] .nora-sprite { animation: nora-tilt 520ms ease-in-out; }
+
+@keyframes nora-frames { to { background-position-x: 100%; } }
+@keyframes nora-static { to { visibility: visible; } }
+@keyframes nora-strip-end { to { visibility: hidden; } }
+@keyframes nora-tilt { 50% { transform: rotate(-5deg); } }
+
+.nora-message {
+  position: absolute;
+  right: 0;
+  bottom: 100%;
+  width: max-content;
+  max-width: 144px;
+  padding: 6px 9px;
+  border-radius: 10px;
+  background: #fff;
+  color: #082b59;
+  box-shadow: 0 2px 10px rgb(8 43 89 / 14%);
+  font-size: .8125rem;
+  text-align: center;
+  pointer-events: none;
+}
+
+.nora-heart {
+  position: absolute;
+  top: 24%;
+  left: 10%;
+  color: #ad305b;
+  pointer-events: none;
+  animation: nora-heart 780ms ease-out both;
+}
+
+@keyframes nora-heart { to { opacity: 0; transform: translateY(-18px); } }
+.nora[data-paused='true'] * { animation-play-state: paused !important; }
+
+.nora-zone {
+  display: flex;
+  justify-content: flex-end;
+  align-items: end;
+  padding-top: 18px;
+}
+.nora-zone:empty { display: none; }
+.nora-home-zone {
+  width: min(100%, 290px);
+  margin-inline-start: auto;
+}
+.nora-materials-zone { margin-inline-start: auto; padding-top: 10px; }
+.nora-hold { transition: transform 180ms ease-out; }
+.nora:has([aria-expanded="true"]) .nora-hold { transition: none; }
+.nora-history-hint {
+  position: absolute;
+  inset-inline-end: calc(100% - 5px);
+  bottom: 10px;
+  width: max-content;
+  max-width: 235px;
+  padding: 6px 8px;
+  border: 1px solid #e8dcca;
+  border-radius: 12px;
+  background: #fffaf1;
+  color: #173657;
+  box-shadow: 0 2px 10px rgb(8 43 89 / 14%);
+  font-size: .85rem;
+}
+.nora-history-hint > span { display: block; padding-inline-start: 5px; }
+.nora-heart + .nora-heart { left: 78%; top: 15%; animation-delay: 90ms; }
+
+@media (min-width: 1440px) {
+  .nora-home-zone { padding-top: 22px; }
+  .nora-home-zone .nora { --nora-size: 138px; }
+}
+@media (min-width: 1600px) {
+  .materials-hero .nora-materials-zone {
+    position: absolute;
+    inset-inline-start: calc(100% + 12px);
+    top: 92px;
+    width: min(245px, calc((100vw - 1200px) / 2 - 42px));
+    padding-top: 22px;
+    justify-content: flex-start;
+    padding-inline-start: 6px;
+  }
+  .nora-materials-zone .nora { --nora-size: 133px; }
+}
+@media (max-width: 1023px) {
+  .nora { --nora-size: 86px; }
+  .nora-home-zone { padding-top: 12px; }
+}
+@media (max-width: 600px) {
+  .nora { --nora-size: 66px; }
+  .nora-materials-zone { padding-top: 8px; }
+}
+.nora[data-placement='inline-empty-state'] { --nora-size: 76px; }
+@media (prefers-reduced-motion: reduce) {
+  .nora-hold { transition: none; }
+  .nora-sprite,
+  .nora-sprite img { animation: none !important; transition: none; transform: none; }
+  .nora-sprite:has(.nora-strip) img { visibility: visible; }
+  .nora-strip,
+  .nora-heart { display: none; }
+}
+
+.nora-preview {
+  position: fixed;
+  z-index: 3;
+  bottom: 12px;
+  left: 12px;
+  max-width: calc(100vw - 24px);
+  padding: 8px;
+  color: #082b59;
+  background: white;
+  border: 1px solid currentColor;
+}
+
+.nora-preview output { display: block; }
+.nora-zone:has([data-debug-geometry]) { outline: 1px dashed #bf5a28; }
+.nora[data-debug-geometry] .nora-art { outline: 1px solid #315b80; }
