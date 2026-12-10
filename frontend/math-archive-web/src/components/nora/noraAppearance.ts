@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react';
 
 export const appearances = {
-  default: { label: 'Класична Нора', description: 'Шоколадна шерсть і знайомий нашийник.' },
-  winter: { label: 'Зимова Нора', description: 'Бордова в’язана шапка й теплий шарф.' },
-  christmas: { label: 'Святкова Нора', description: 'Червоний ковпак із кремовою облямівкою та святковий бант.' },
-  spring: { label: 'Весняна Нора', description: 'Віночок із ніжних пастельних квітів.' },
-  summer: { label: 'Літня Нора', description: 'Бірюзова бандана із сонячним візерунком.' },
-  autumn: { label: 'Осіння Нора', description: 'Теплий гірчичний шарф і золотаве листя.' }
+  default: { label: 'Класичний образ', description: 'Шоколадна шерсть і знайомий нашийник.' },
+  winter: { label: 'Зимовий образ', description: 'Бордова в’язана шапка й теплий шарф.' },
+  christmas: { label: 'Святковий образ', description: 'Червоний ковпак із кремовою облямівкою та святковий бант.' },
+  spring: { label: 'Весняний образ', description: 'Віночок із ніжних пастельних квітів.' },
+  summer: { label: 'Літній образ', description: 'Бірюзова бандана із сонячним візерунком.' },
+  autumn: { label: 'Осінній образ', description: 'Теплий гірчичний шарф і золотаве листя.' }
 } as const;
 
 export type Appearance = keyof typeof appearances;

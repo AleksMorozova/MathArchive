@@ -9,8 +9,8 @@ vi.mock('../seo/Seo', () => ({ Seo: () => null }));
 describe('AdminLayout navigation', () => {
   it('keeps Nora out of the admin layout', () => {
     renderLayout('/admin/documents/ai');
-    expect(screen.queryByRole('button', { name: 'Погладити Нору' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Показати Нору' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Погладити' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Показувати маскота' })).not.toBeInTheDocument();
   });
 
   it('places AI creation after manual creation and keeps AI usage separate', () => {
@@ -30,7 +30,7 @@ describe('AdminLayout navigation', () => {
       'Статистика AI-помічника',
       'Тести',
       'Учні',
-      'Нора'
+      'Маскот'
     ]);
     expect(within(navigation).getByRole('link', { name: 'Додати з AI' })).toHaveAttribute('href', '/admin/documents/ai');
     expect(within(navigation).getByRole('link', { name: 'Використання AI' })).toHaveAttribute('href', '/admin/ai-usage');

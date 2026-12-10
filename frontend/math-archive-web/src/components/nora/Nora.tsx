@@ -359,7 +359,7 @@ export function Nora({ search, scope = '/', quiet = false, emptySlot, homeSlot, 
       data-animation={pose} data-facing={motion?.facing} data-appearance={appearance}>
       <div className="nora-hold" style={{ transform: heldTransform }}>
         <div className="nora-position" ref={moverRef}>
-          <button ref={petRef} type="button" className="nora-pet" aria-label="Дії Нори" aria-haspopup="menu"
+          <button ref={petRef} type="button" className="nora-pet" aria-label="Відкрити меню маскота" aria-haspopup="menu"
             aria-disabled={petBlocked || undefined} aria-expanded={Boolean(menu)} aria-controls={menu ? menuId : undefined}
             onClick={(event) => openMenu(event.currentTarget)} onPointerEnter={hover}
             onKeyDown={(event) => {
@@ -422,7 +422,7 @@ export function Nora({ search, scope = '/', quiet = false, emptySlot, homeSlot, 
       {frameSample && <output>{frameSample}</output>}
       <label><input type="checkbox" checked={debugGeometry} onChange={(event) => setDebugGeometry(event.target.checked)} /> Межі розташування</label>
       {debugGeometry && <output>{geometry}</output>}
-      <button type="button" onClick={() => petRef.current?.click()}>Меню Нори</button>
+      <button type="button" onClick={() => petRef.current?.click()}>Меню маскота</button>
       <label><input type="checkbox" checked={debugBlocked} onChange={(event) => setDebugBlocked(event.target.checked)} /> Імітувати відкритий перегляд</label>
       <label>Сезонний вигляд <select value={previewAppearance ?? ''} onChange={(event) =>
         setPreviewAppearance(event.target.value as AppearancePreference || null)}>
@@ -480,8 +480,8 @@ function NoraPreview({ pose, state, animation, showPose, play, children }: {
     ];
   }
 
-  return <aside className="nora-preview" aria-label="Попередній перегляд Нори">
-    <label>Анімація Нори <select value={pose ?? ''} onChange={(event) => {
+  return <aside className="nora-preview" aria-label="Попередній перегляд маскота">
+    <label>Анімація маскота <select value={pose ?? ''} onChange={(event) => {
       stopRest();
       showPose(event.target.value as NoraAnimation || null);
     }}>

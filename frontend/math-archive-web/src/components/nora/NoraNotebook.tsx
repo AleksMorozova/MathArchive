@@ -34,7 +34,7 @@ export function NoraNotebook({ history, onClose, onNavigate, restoreFocus = fals
     slotProps={{ paper: { className: 'nora-notebook' } }}>
     <DialogTitle id={`${title}-heading`} className="nora-notebook-title">
       <span><span id={title}>Наші пригоди</span><small id={subtitle}>Я пам’ятаю, які матеріали ми вже переглядали.</small></span>
-      <IconButton ref={closeButton} aria-label="Закрити щоденник Нори" onClick={onClose}><CloseIcon /></IconButton>
+      <IconButton ref={closeButton} aria-label="Закрити щоденник" onClick={onClose}><CloseIcon /></IconButton>
     </DialogTitle>
     <DialogContent dividers className="nora-notebook-body">
       {confirm ? <section>

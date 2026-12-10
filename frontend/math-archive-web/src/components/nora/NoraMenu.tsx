@@ -27,17 +27,18 @@ export function NoraMenu({ anchor, id, resting, canPet, onClose, onPet, onDiary,
         minWidth: 212, maxWidth: 'calc(100vw - 24px)', maxHeight: 'calc(100dvh - 24px)', overflowY: 'auto',
         '@media (pointer: coarse)': { '& .MuiMenuItem-root': { minHeight: 44 } },
         '& .MuiListItemIcon-root': { minWidth: 32, color: 'inherit' } }}>
-        <MenuList ref={focusFirstAction} id={id} aria-label="Дії Нори" dense onKeyDown={(event) => {
+        <MenuList ref={focusFirstAction} id={id} aria-label="Меню маскота" dense onKeyDown={(event) => {
           if (event.key === 'Escape') { event.stopPropagation(); onClose(true); }
           if (event.key === 'Tab') onClose(true);
         }}>
-          <ListSubheader disableSticky sx={{ bgcolor: 'transparent', fontWeight: 700, lineHeight: 2.5, color: 'inherit' }}>
-            Привіт! Я Нора!
+          <ListSubheader disableSticky sx={{ bgcolor: 'transparent', fontWeight: 700, lineHeight: 1.5, py: 0.75, color: 'inherit' }}>
+            Привіт! <span aria-hidden="true">🐾</span>
+            <span style={{ display: 'block', fontWeight: 400 }}>Що будемо робити?</span>
           </ListSubheader>
-          <MenuItem disabled={!canPet} onClick={onPet}><ListItemIcon><FavoriteBorderIcon fontSize="small" /></ListItemIcon>Погладити Нору</MenuItem>
+          <MenuItem disabled={!canPet} onClick={onPet}><ListItemIcon><FavoriteBorderIcon fontSize="small" /></ListItemIcon>Погладити</MenuItem>
           <MenuItem onClick={onDiary}><ListItemIcon><AutoStoriesOutlinedIcon fontSize="small" /></ListItemIcon>Наші пригоди</MenuItem>
           <MenuItem onClick={onRest}><ListItemIcon>{resting ? <WbSunnyOutlinedIcon fontSize="small" /> : <BedtimeOutlinedIcon fontSize="small" />}</ListItemIcon>
-            {resting ? 'Розбудити Нору' : 'Дати Норі відпочити'}
+            {resting ? 'Розбудити' : 'Дати відпочити'}
           </MenuItem>
         </MenuList>
       </Paper>

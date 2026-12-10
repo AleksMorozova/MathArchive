@@ -39,6 +39,6 @@ export const noraSettingsQuery = queryOptions({
 
 export async function saveNoraSettings(settings: NoraSettings) {
   const saved = (await httpClient.put<SavedNoraSettings>('/api/admin/nora/settings', settings)).data;
-  if (!saved?.behaviorMode) throw new Error('Сервер ще не підтримує нові налаштування Нори.');
+  if (!saved?.behaviorMode) throw new Error('Сервер ще не підтримує нові налаштування маскота.');
   return saved;
 }

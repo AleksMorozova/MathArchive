@@ -23,11 +23,11 @@ public sealed class NoraSettingsController(MathArchiveDbContext db) : Controller
     public async Task<ActionResult<NoraConfiguration>> Update(UpdateNoraConfiguration request, CancellationToken cancellationToken)
     {
         if (request.AppearanceMode is not ("automatic" or "manual"))
-            ModelState.AddModelError(nameof(request.AppearanceMode), "Виберіть режим зовнішнього вигляду Нори.");
+            ModelState.AddModelError(nameof(request.AppearanceMode), "Виберіть режим зовнішнього вигляду маскота.");
         if (request.SelectedAppearance is not ("default" or "winter" or "christmas" or "spring" or "summer" or "autumn"))
-            ModelState.AddModelError(nameof(request.SelectedAppearance), "Виберіть доступний вигляд Нори.");
+            ModelState.AddModelError(nameof(request.SelectedAppearance), "Виберіть доступний образ маскота.");
         if (request.BehaviorMode is not (null or "calm" or "active"))
-            ModelState.AddModelError(nameof(request.BehaviorMode), "Виберіть спокійний або активний режим Нори.");
+            ModelState.AddModelError(nameof(request.BehaviorMode), "Виберіть спокійний або активний режим поведінки маскота.");
         if (!ModelState.IsValid)
             return ValidationProblem(ModelState);
 
