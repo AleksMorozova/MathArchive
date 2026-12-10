@@ -1,6 +1,6 @@
 import { Box, Button, Container, Grid, Skeleton, Stack, Typography } from '@mui/material';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigationType, useSearchParams } from 'react-router-dom';
 import { getApiErrorMessage } from '../api/apiErrors';
 import { MathematicalScene } from '../components/MathematicalScene';
 import { useMotionResults } from '../hooks/useMotionResults';
@@ -23,6 +23,9 @@ export function MaterialsPage() {
   const topicFilter = searchParams.get('topic') ?? '';
   const trainerFilter = searchParams.get('type') === 'trainers';
   const [topicInput, setTopicInput] = useState(topicFilter);
+  const navigationType = useNavigationType();
+  const [searchIntent, setSearchIntent] = useState<{ query: string }>();
+  const intent = navigationType !== 'POP' && searchIntent?.query === searchParams.toString() ? searchIntent : undefined;
   const filters = useMemo<DocumentFilters>(() => ({
     search: topicFilter,
     grade: classFilter,
@@ -36,12 +39,12 @@ export function MaterialsPage() {
   const nora = useNoraOutlet();
   const nextPageFailed = documents.isFetchNextPageError;
   let noraPhase: NoraSearch['phase'] | null = null;
-  if ((classFilter || topicFilter || trainerFilter) && topicInput.trim() === topicFilter && documents.fetchStatus !== 'paused') {
+  if ((intent || classFilter || topicFilter || trainerFilter) && topicInput.trim() === topicFilter && documents.fetchStatus !== 'paused') {
     if (documents.isFetching && !documents.data) noraPhase = 'loading';
     else if (documents.isError && !nextPageFailed) noraPhase = 'error';
     else if (documents.data) noraPhase = documents.data.pages[0]?.items.length ? 'found' : 'empty';
   }
-  useNoraSearch(JSON.stringify([classFilter, topicFilter, trainerFilter]), noraPhase, documents.errorUpdateCount);
+  useNoraSearch(JSON.stringify([classFilter, topicFilter, trainerFilter]), noraPhase, documents.errorUpdateCount, intent);
   const animatedData = useMotionResults(documents.data);
   const visibleData = documents.isError ? documents.data : animatedData;
   const loadMoreRef = useRef<HTMLDivElement | null>(null);
@@ -63,12 +66,18 @@ export function MaterialsPage() {
     if (topic) {
       params.set('topic', topic);
     }
-    setSearchParams(params);
+    if (params.toString() !== searchParams.toString()) {
+      setSearchIntent({ query: params.toString() });
+      setSearchParams(params);
+    }
   };
 
   const clearFilters = () => {
     setTopicInput('');
-    setSearchParams(new URLSearchParams());
+    if (searchParams.size) {
+      setSearchIntent({ query: '' });
+      setSearchParams(new URLSearchParams());
+    }
   };
 
   useEffect(() => {
@@ -90,6 +99,7 @@ export function MaterialsPage() {
       if (nextTopic) {
         params.set('topic', nextTopic);
       }
+      setSearchIntent({ query: params.toString() });
       setSearchParams(params);
     }, 400);
 

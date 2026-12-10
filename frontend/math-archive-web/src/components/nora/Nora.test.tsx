@@ -64,7 +64,7 @@ describe('Nora', () => {
     advance(1);
     expect(state()).toHaveAttribute('data-state', 'digging');
     rerender(<Nora search={{ key: 'algebra', phase }} />);
-    expect(state()).toHaveAttribute('data-state', phase);
+    expect(state()).toHaveAttribute('data-state', phase === 'error' ? 'idle' : phase);
     advance(2400);
     expect(state()).toHaveAttribute('data-state', 'idle');
   });
@@ -75,6 +75,24 @@ describe('Nora', () => {
     rerender(<Nora search={{ key: 'algebra', phase: 'found' }} />);
     advance(350);
     expect(state()).toHaveAttribute('data-state', 'idle');
+  });
+
+  it('plays a full digging cycle for a fast explicit result and cancels stale discovery', async () => {
+    vi.spyOn(assets, 'loadNoraAnimation').mockResolvedValue(true);
+    const intent = {};
+    const { rerender } = render(<Nora search={{ key: 'first', phase: 'found', intent }} />);
+    await act(async () => {});
+    expect(state()).toHaveAttribute('data-animation', 'digging');
+    advance(679);
+    expect(state()).toHaveAttribute('data-animation', 'digging');
+    advance(1);
+    await act(async () => {});
+    expect(state()).toHaveAttribute('data-animation', 'found');
+    rerender(<Nora search={{ key: 'second', phase: 'empty', intent: {} }} />);
+    await act(async () => {});
+    expect(state()).toHaveAttribute('data-animation', 'curious');
+    advance(1000);
+    expect(state()).toHaveAttribute('data-animation', 'idle');
   });
 
   it('drops a cancelled search and ignores completion without a matching request', () => {
@@ -180,7 +198,7 @@ describe('Nora', () => {
     advance(350);
     expect(state()).toHaveAttribute('data-state', 'digging');
     rerender(<Nora search={{ key: 'algebra', phase: 'error' }} download={download} />);
-    expect(state()).toHaveAttribute('data-state', 'error');
+    expect(state()).toHaveAttribute('data-state', 'idle');
     advance(2400);
     expect(state()).toHaveAttribute('data-state', 'idle');
   });

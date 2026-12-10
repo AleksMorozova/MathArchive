@@ -6,6 +6,7 @@ export type NoraSearch = {
   key: string;
   phase: 'loading' | 'found' | 'empty' | 'error';
   errorUpdateCount?: number;
+  intent?: object;
 };
 
 export type NoraOutlet = {
@@ -21,12 +22,12 @@ export function useNoraOutlet() {
   return useOutletContext<NoraOutlet | null>();
 }
 
-export function useNoraSearch(key: string, phase: NoraSearch['phase'] | null, errorUpdateCount: number) {
+export function useNoraSearch(key: string, phase: NoraSearch['phase'] | null, errorUpdateCount: number, intent?: object) {
   const report = useNoraOutlet()?.reportSearch;
 
   useEffect(() => {
-    report?.(phase ? { key, phase, errorUpdateCount } : null);
-  }, [key, phase, errorUpdateCount, report]);
+    report?.(phase ? { key, phase, errorUpdateCount, intent } : null);
+  }, [key, phase, errorUpdateCount, report, intent]);
 
   useEffect(() => () => report?.(null), [report]);
 }

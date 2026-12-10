@@ -32,8 +32,8 @@ async function prepare(frame: Playback) {
   return sprite && clothing;
 }
 
-export function prepareNoraPlayback(pose: NoraAnimation, appearance: Appearance) {
-  return prepare(playback(pose, appearance, false));
+export function prepareNoraPlayback(pose: NoraAnimation, appearance: Appearance, reducedMotion = false) {
+  return prepare(playback(pose, appearance, reducedMotion));
 }
 
 export function NoraSprite({ pose, appearance, reducedMotion, seasonalEffects = true, frame, replay = 0 }: {

@@ -18,16 +18,10 @@ import type { NoraSearch } from './useNoraSearch';
 import './nora.css';
 
 const greetings = ['Гав!', 'Привіт!', 'Гарного навчання!', 'Математика — це цікаво!', 'Смаколик буде?'];
-const searchMessages = {
-  digging: 'Шукаю матеріали…',
-  found: 'Матеріали знайдено!',
-  empty: 'Усе обнюхала, але нічого не знайшла…',
-  error: 'Щось пішло не так. Спробуємо ще?'
-};
 const actionDurations = { curious: noraDuration('happy'), happy: 2400, found: 2000 };
 const hoverCooldown = 1800;
 
-type SearchReaction = keyof typeof searchMessages;
+type SearchReaction = 'digging' | 'found' | 'empty';
 type Action = { scope: string } & (
   { kind: 'curious' | 'found' } | { kind: 'happy'; greeting: string }
 );
@@ -60,6 +54,8 @@ export function Nora({ search, scope = '/', quiet = false, emptySlot, homeSlot, 
   const handledDownload = useRef<object | null>(null);
   const pendingSearch = useRef<NoraSearch | null>(null);
   const diggingStarted = useRef(false);
+  const diggingReadyAt = useRef<number>(undefined);
+  const completedSearch = useRef<object>(undefined);
   const [reaction, setReaction] = useState<{ search: NoraSearch; state: SearchReaction } | null>(null);
   const petRef = useRef<HTMLButtonElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -106,8 +102,10 @@ export function Nora({ search, scope = '/', quiet = false, emptySlot, homeSlot, 
   const placement = inline ? 'inline-empty-state'
     : homeSlot && scope === '/' ? 'home-anchor'
     : homeSlot && scope === '/materials' && wideMaterials ? 'materials-sidebar' : 'compact';
-  const searchState = settings.searchReaction && reaction?.search === search ? reaction.state : undefined;
-  const searching = search?.phase === 'loading' || Boolean(searchState);
+  const searchState = settings.searchReaction && !suspended && !pageHidden && !modal && search &&
+    (reaction?.search === search || (reaction?.state === 'digging' && search.phase === 'found' &&
+      search.intent && reaction.search.intent === search.intent)) ? reaction?.state : undefined;
+  const searching = settings.searchReaction && (search?.phase === 'loading' || Boolean(searchState));
   const currentAction = !searching && !modal && !suspended && !menu && action?.scope === scope &&
     (action.kind === 'happy' || (action.kind === 'found' ? settings.downloadReaction : settings.hoverReaction)) ? action : null;
   const canRest = !suspended && !modal && !searching && !currentAction && !diaryOpen;
@@ -121,7 +119,7 @@ export function Nora({ search, scope = '/', quiet = false, emptySlot, homeSlot, 
   const state = searchState ?? currentAction?.kind ??
     (searching || modal ? 'idle' : motion?.animation ??
       (rest ?? (sleeping && canRest ? 'sleeping' : inline ? 'empty' : 'idle')));
-  const pose = preview && previewPose ? previewPose : currentAction?.kind === 'curious' ? 'happy' : state;
+  const pose = preview && previewPose ? previewPose : searchState === 'empty' ? 'curious' : currentAction?.kind === 'curious' ? 'happy' : state;
 
   useEffect(() => {
     if (preview) setPreviewTransition((last) => last.current === pose ? last : { current: pose, previous: last.current });
@@ -150,7 +148,7 @@ export function Nora({ search, scope = '/', quiet = false, emptySlot, homeSlot, 
   }, [preview, debugGeometry, homeSlot, slot, motion, suspended]);
 
   const message = inline || quiet || menu ? null
-    : searchState ? searchMessages[searchState]
+    : searchState ? null
     : currentAction?.kind === 'found' ? 'Ось твоя книжечка!'
     : currentAction?.kind === 'happy' ? currentAction.greeting
     : null;
@@ -214,35 +212,76 @@ export function Nora({ search, scope = '/', quiet = false, emptySlot, homeSlot, 
   }, [menu, heldTransform]);
 
   useEffect(() => {
-    if (suspended || pageHidden || !settings.searchReaction || !search) {
+    if (suspended || modal || pageHidden || !settings.searchReaction || !search) {
+      if (search?.intent) completedSearch.current = search.intent;
       pendingSearch.current = null;
       diggingStarted.current = false;
       setReaction(null);
       return;
     }
+    if (search.intent && completedSearch.current === search.intent) {
+      setReaction(null);
+      return;
+    }
+    let active = true;
+    let timer = 0;
+    const cancel = () => { active = false; window.clearTimeout(timer); };
     if (search.phase === 'loading') {
       pendingSearch.current = search;
       diggingStarted.current = false;
+      diggingReadyAt.current = undefined;
       setAction(null);
+      setManualRest(false);
 
-      const timer = window.setTimeout(() => {
+      const dig = () => {
         diggingStarted.current = true;
         setReaction({ search, state: 'digging' });
-      }, 350);
-      return () => window.clearTimeout(timer);
+        if (search.intent) void prepareNoraPlayback('digging', appearance, reducedMotion).then((ready) => {
+          if (active && ready) diggingReadyAt.current = Date.now();
+        });
+      };
+      if (search.intent) dig();
+      else timer = window.setTimeout(dig, 350);
+      return cancel;
     }
 
-    // Cached results and cancelled requests do not complete a new mascot search.
     const pending = pendingSearch.current;
     pendingSearch.current = null;
+    if (search.intent) completedSearch.current = search.intent;
+    if (search.phase === 'error') {
+      setReaction(null);
+      return;
+    }
+    if (search.intent) {
+      setAction(null);
+      setManualRest(false);
+      const result = search.phase;
+      const pose = result === 'found' ? 'found' : 'curious';
+      const resultReady = prepareNoraPlayback(pose, appearance, reducedMotion);
+      const showResult = async () => {
+        if (await resultReady && active) {
+          setReaction({ search, state: result });
+          timer = window.setTimeout(() => setReaction(null), noraDuration(pose));
+        } else if (active) setReaction(null);
+      };
+      if (search.phase === 'found' && !reducedMotion) {
+        setReaction({ search, state: 'digging' });
+        void prepareNoraPlayback('digging', appearance).then((ready) => {
+          if (!active) return;
+          const remaining = ready ? Math.max(0, noraDuration('digging') - (Date.now() - (diggingReadyAt.current ?? Date.now()))) : 0;
+          timer = window.setTimeout(() => void showResult(), remaining);
+        });
+      } else {
+        setReaction(null);
+        void showResult();
+      }
+      return cancel;
+    }
     if (!pending || pending.key !== search.key || !diggingStarted.current) return;
-    // Cancelling a retry can restore the preceding error.
-    if (search.phase === 'error' && search.errorUpdateCount !== undefined &&
-        search.errorUpdateCount === pending.errorUpdateCount) return;
     setReaction({ search, state: search.phase });
-    const timer = window.setTimeout(() => setReaction(null), 2400);
-    return () => window.clearTimeout(timer);
-  }, [search, suspended, settings.searchReaction, pageHidden]);
+    timer = window.setTimeout(() => setReaction(null), noraDuration(search.phase === 'found' ? 'found' : 'curious'));
+    return cancel;
+  }, [search, suspended, modal, settings.searchReaction, pageHidden, appearance, reducedMotion]);
 
   useEffect(() => {
     if (!download || handledDownload.current === download) return;
