@@ -16,11 +16,11 @@ function advance(ms: number) {
 }
 
 function state() {
-  return screen.getByRole('button', { name: 'Дії Нори' }).closest<HTMLElement>('.nora');
+  return screen.getByRole('button', { name: 'Відкрити меню маскота' }).closest<HTMLElement>('.nora');
 }
 
-function menu() { fireEvent.click(screen.getByRole('button', { name: 'Дії Нори' })); }
-function pet() { menu(); fireEvent.click(screen.getByRole('menuitem', { name: 'Погладити Нору' })); }
+function menu() { fireEvent.click(screen.getByRole('button', { name: 'Відкрити меню маскота' })); }
+function pet() { menu(); fireEvent.click(screen.getByRole('menuitem', { name: 'Погладити' })); }
 
 function setPointerMotion(matches: boolean) {
   vi.spyOn(window, 'matchMedia').mockImplementation((media) => ({
@@ -49,7 +49,7 @@ describe('Nora', () => {
     menu();
     expect(state()).toHaveAttribute('data-state', 'idle');
     expect(screen.getByRole('menu')).toBeVisible();
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Погладити Нору' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Погладити' }));
     expect(screen.queryByRole('menu')).toBeNull();
     expect(container.querySelectorAll('.nora-heart')).toHaveLength(2);
     expect(container.querySelector('.nora-message')).toBeVisible();
@@ -60,7 +60,7 @@ describe('Nora', () => {
     const { rerender } = render(<Nora search={{ key: 'algebra', phase: 'loading' }} />);
     advance(349);
     expect(state()).toHaveAttribute('data-state', 'idle');
-    fireEvent.click(screen.getByRole('button', { name: 'Дії Нори' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Відкрити меню маскота' }));
     advance(1);
     expect(state()).toHaveAttribute('data-state', 'digging');
     rerender(<Nora search={{ key: 'algebra', phase }} />);
@@ -125,7 +125,7 @@ describe('Nora', () => {
   it('wags once on entry and respects the hover cooldown without a greeting or heart', () => {
     setPointerMotion(true);
     render(<Nora search={null} />);
-    const button = screen.getByRole('button', { name: 'Дії Нори' });
+    const button = screen.getByRole('button', { name: 'Відкрити меню маскота' });
     pointer(button, 'pointerover');
     expect(state()).toHaveAttribute('data-state', 'curious');
     expect(state()?.querySelector('.nora-message, .nora-heart')).toBeNull();
@@ -144,7 +144,7 @@ describe('Nora', () => {
   it('leans toward a nearby mouse and resets when it moves away', () => {
     setPointerMotion(true);
     render(<Nora search={null} />);
-    const button = screen.getByRole('button', { name: 'Дії Нори' });
+    const button = screen.getByRole('button', { name: 'Відкрити меню маскота' });
     vi.spyOn(button, 'getBoundingClientRect').mockReturnValue(new DOMRect(100, 100, 100, 100));
     pointer(window, 'pointermove', 'mouse', 230, 150);
     advance(20);
@@ -157,7 +157,7 @@ describe('Nora', () => {
   it.each([['touch', true], ['mouse', false]] as const)('skips pointer behaviour for %s with motion support %s', (type, motion) => {
     setPointerMotion(motion);
     render(<Nora search={null} />);
-    const button = screen.getByRole('button', { name: 'Дії Нори' });
+    const button = screen.getByRole('button', { name: 'Відкрити меню маскота' });
     pointer(button, 'pointerover', type);
     pointer(window, 'pointermove', type, 50, 50);
     advance(20);
@@ -175,7 +175,7 @@ describe('Nora', () => {
       expect(slot).toContainElement(state());
       expect(state()).toHaveAttribute('data-placement', 'inline-empty-state');
       const instance = state();
-      expect(screen.getAllByRole('button', { name: 'Дії Нори' })).toHaveLength(1);
+      expect(screen.getAllByRole('button', { name: 'Відкрити меню маскота' })).toHaveLength(1);
       rerender(<Nora scope="/materials" search={null} />);
       expect(slot).toBeEmptyDOMElement();
       expect(state()).toBe(instance);
@@ -221,7 +221,7 @@ describe('Nora', () => {
     expect(state()).toHaveAttribute('data-state', 'waking');
     advance(900);
     expect(state()).toHaveAttribute('data-state', 'idle');
-    fireEvent.click(screen.getByRole('button', { name: 'Дії Нори' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Відкрити меню маскота' }));
     rerender(<Nora scope="/about" search={null} />);
     expect(state()).toHaveAttribute('data-state', 'idle');
     advance(0);
@@ -237,10 +237,10 @@ describe('Nora', () => {
     try {
       expect(home).toContainElement(state());
       expect(state()).toHaveAttribute('data-placement', 'home-anchor');
-      const trigger = screen.getByRole('button', { name: 'Дії Нори' });
+      const trigger = screen.getByRole('button', { name: 'Відкрити меню маскота' });
       menu();
       expect(trigger).toHaveAttribute('aria-expanded', 'true');
-      fireEvent.keyDown(screen.getByRole('menuitem', { name: 'Погладити Нору' }), { key: 'Escape' });
+      fireEvent.keyDown(screen.getByRole('menuitem', { name: 'Погладити' }), { key: 'Escape' });
       expect(trigger).toHaveFocus();
       menu();
       advance(0);
@@ -249,12 +249,12 @@ describe('Nora', () => {
       menu();
       rerender(<Nora scope="/materials" homeSlot={materials} search={null} blocked />);
       expect(screen.queryByRole('menu')).toBeNull();
-      expect(screen.queryByRole('button', { name: 'Дії Нори' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Відкрити меню маскота' })).toBeNull();
       rerender(<Nora scope="/materials" homeSlot={materials} search={null} />);
       expect(home).toBeEmptyDOMElement();
       expect(materials).toContainElement(state());
       expect(state()).toHaveAttribute('data-placement', 'compact');
-      expect(screen.getAllByRole('button', { name: 'Дії Нори' })).toHaveLength(1);
+      expect(screen.getAllByRole('button', { name: 'Відкрити меню маскота' })).toHaveLength(1);
     } finally {
       unmount();
       home.remove();
@@ -266,14 +266,14 @@ describe('Nora', () => {
     vi.spyOn(assets, 'loadNoraAnimation').mockResolvedValue(true);
     render(<Nora search={null} />);
     menu();
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Дати Норі відпочити' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Дати відпочити' }));
     expect(state()).toHaveAttribute('data-state', 'falling-asleep');
     await act(async () => {});
     advance(1200);
     expect(state()).toHaveAttribute('data-state', 'sleeping');
     menu();
-    expect(screen.getByRole('menuitem', { name: 'Розбудити Нору' })).toBeVisible();
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Погладити Нору' }));
+    expect(screen.getByRole('menuitem', { name: 'Розбудити' })).toBeVisible();
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Погладити' }));
     await act(async () => {});
     expect(state()).toHaveAttribute('data-state', 'waking');
     advance(900);
@@ -288,7 +288,7 @@ describe('Nora', () => {
       hoverReaction: false, searchReaction: false, downloadReaction: false, idleSleep: false } as const;
     const { rerender } = render(<Nora search={null} settings={settings} />);
     expect(state()).toHaveAttribute('data-mode', 'active');
-    pointer(screen.getByRole('button', { name: 'Дії Нори' }), 'pointerover');
+    pointer(screen.getByRole('button', { name: 'Відкрити меню маскота' }), 'pointerover');
     rerender(<Nora search={{ key: 'topic', phase: 'loading' }} settings={settings} download={{}} />);
     advance(180_000);
     expect(state()).toHaveAttribute('data-state', 'idle');
@@ -297,7 +297,7 @@ describe('Nora', () => {
     menu();
     expect(screen.queryByRole('menuitem', { name: 'Налаштування' })).toBeNull();
     expect(screen.getAllByRole('menuitem')).toHaveLength(3);
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Погладити Нору' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Погладити' }));
     expect(state()).toHaveAttribute('data-state', 'happy');
   });
   it('pauses sprites on document visibility changes and cleans up listeners and timers', () => {

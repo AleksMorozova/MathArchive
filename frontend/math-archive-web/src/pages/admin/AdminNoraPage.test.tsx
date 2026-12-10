@@ -15,23 +15,23 @@ it('previews a draft while disabled, cancels locally, and publishes only on save
   const put = vi.spyOn(httpClient, 'put').mockImplementation(async (_path, settings) => ({ data: settings }));
   const client = new QueryClient();
   render(<QueryClientProvider client={client}><AdminNoraPage /></QueryClientProvider>);
-  const winter = await screen.findByRole('button', { name: /Зимова Нора/ });
-  expect(screen.getByText('Нора вимкнена')).toBeVisible();
+  const winter = await screen.findByRole('button', { name: /Зимовий образ/ });
+  expect(screen.getByText('Маскот вимкнений')).toBeVisible();
   const preview = screen.getByRole('heading', { name: 'Поточний вигляд' }).parentElement!;
   fireEvent.click(winter);
-  expect(within(preview).getByText('Зимова Нора')).toBeVisible();
+  expect(within(preview).getByText('Зимовий образ')).toBeVisible();
   expect(preview.querySelector('.nora-costume')).toBeInTheDocument();
   expect(put).not.toHaveBeenCalled();
   expect(client.getQueryData(noraSettingsQuery.queryKey)).toEqual(initial);
   fireEvent.click(screen.getByRole('button', { name: 'Скасувати зміни' }));
-  expect(within(preview).getByText('Класична Нора')).toBeVisible();
+  expect(within(preview).getByText('Класичний образ')).toBeVisible();
   fireEvent.click(winter);
   fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Режим поведінки' }));
   fireEvent.click(screen.getByRole('option', { name: 'Активний' }));
-  fireEvent.click(screen.getByRole('switch', { name: 'Дозволити самостійні прогулянки' }));
+  fireEvent.click(screen.getByRole('switch', { name: 'Самостійні прогулянки' }));
   fireEvent.click(screen.getByRole('switch', { name: 'Реакція на завантаження' }));
   fireEvent.click(screen.getByRole('button', { name: 'Зберегти налаштування' }));
-  expect(await screen.findByText('Налаштування Нори збережено.')).toBeVisible();
+  expect(await screen.findByText('Налаштування маскота збережено.')).toBeVisible();
   expect(put).toHaveBeenCalledWith('/api/admin/nora/settings', expect.objectContaining({
     isEnabled: false, appearanceMode: 'manual', selectedAppearance: 'winter',
     behaviorMode: 'active', autonomousExploration: false, downloadReaction: false
@@ -44,6 +44,6 @@ it('blocks editing when the API only supports the previous appearance configurat
     isEnabled: true, appearanceMode: 'automatic', selectedAppearance: 'default', seasonalEffectsEnabled: true
   } });
   render(<QueryClientProvider client={new QueryClient()}><AdminNoraPage /></QueryClientProvider>);
-  expect(await screen.findByText('Сервер ще не підтримує нові налаштування Нори')).toBeVisible();
+  expect(await screen.findByText('Сервер ще не підтримує нові налаштування маскота')).toBeVisible();
   expect(screen.queryByRole('button', { name: 'Зберегти налаштування' })).toBeNull();
 });

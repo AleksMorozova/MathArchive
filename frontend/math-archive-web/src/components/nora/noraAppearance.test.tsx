@@ -41,10 +41,10 @@ describe('Nora appearance', () => {
       ...defaultNoraSettings, appearanceMode: 'manual', selectedAppearance: 'spring'
     }} /></MemoryRouter>);
     expect(container.querySelector('.nora')).toHaveAttribute('data-appearance', 'spring');
-    fireEvent.click(screen.getByRole('button', { name: 'Дії Нори' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Відкрити меню маскота' }));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Наші пригоди' }));
     const diary = within(screen.getByRole('dialog', { name: 'Наші пригоди' }));
-    expect(diary.queryByRole('combobox', { name: 'Вигляд Нори' })).toBeNull();
+    expect(diary.queryByRole('combobox', { name: 'Зовнішній вигляд' })).toBeNull();
     expect(diary.getByRole('switch', { name: 'Записувати історію переглядів' })).toBeChecked();
     expect(localStorage.getItem('mathArchiveNoraMode')).toBeNull();
     expect(localStorage.getItem('mathArchiveNoraLearningSettings')).toBe('{"version":1,"enabled":true}');

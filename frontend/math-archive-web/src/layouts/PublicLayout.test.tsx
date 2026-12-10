@@ -31,7 +31,7 @@ describe('public Nora settings', () => {
     const request = vi.spyOn(httpClient, 'get').mockResolvedValue({ data: settings });
     try {
       const client = renderLayout();
-      await screen.findByRole('button', { name: 'Дії Нори' });
+      await screen.findByRole('button', { name: 'Відкрити меню маскота' });
       expect(document.querySelector('.nora')).toHaveAttribute('data-appearance', 'winter');
       expect(request).toHaveBeenCalledWith('/api/nora/settings', expect.objectContaining({ signal: expect.any(AbortSignal) }));
       act(() => { client.setQueryData(noraSettingsQuery.queryKey, { ...settings, isEnabled: false }); });
@@ -46,7 +46,7 @@ describe('public Nora settings', () => {
     localStorage.setItem('mathArchiveNoraMode', 'hidden');
     try {
       renderLayout();
-      expect(await screen.findByRole('button', { name: 'Дії Нори' })).toBeVisible();
+      expect(await screen.findByRole('button', { name: 'Відкрити меню маскота' })).toBeVisible();
       expect(document.querySelector('.nora')).toHaveAttribute('data-mode', 'calm');
       expect(localStorage.getItem('mathArchiveNoraMode')).toBeNull();    } finally {
       request.mockRestore();

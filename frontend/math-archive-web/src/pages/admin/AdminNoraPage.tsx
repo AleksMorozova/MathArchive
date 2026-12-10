@@ -42,10 +42,10 @@ export function AdminNoraPage() {
     }
   });
 
-  if (settings.isPending) return <LoadingState text="Завантажуємо налаштування Нори…" />;
-  if (!settings.data) return <ErrorState title="Не вдалося завантажити налаштування Нори"
+  if (settings.isPending) return <LoadingState text="Завантажуємо налаштування маскота…" />;
+  if (!settings.data) return <ErrorState title="Не вдалося завантажити налаштування маскота"
     action={<Button onClick={() => void settings.refetch()}>Повторити</Button>} />;
-  if (!settings.data.behaviorMode) return <ErrorState title="Сервер ще не підтримує нові налаштування Нори"
+  if (!settings.data.behaviorMode) return <ErrorState title="Сервер ще не підтримує нові налаштування маскота"
     message="Після оновлення сервера завантажте налаштування повторно."
     action={<Button onClick={() => void settings.refetch()}>Повторити</Button>} />;
 
@@ -66,20 +66,20 @@ export function AdminNoraPage() {
   }
 
   return <Stack gap={3}>
-    <Typography variant="h4" component="h1">Нора</Typography>
+    <Typography variant="h4" component="h1">Маскот</Typography>
     <Card variant="outlined" component="section" aria-labelledby="nora-general">
       <CardContent>
         <Typography id="nora-general" variant="h6" component="h2" sx={{ mb: 1 }}>Загальні налаштування</Typography>
         <Stack alignItems="flex-start" gap={1}>
           <FormControlLabel control={<Switch checked={current.isEnabled} disabled={save.isPending}
-            onChange={(_, isEnabled) => change({ isEnabled })} />} label="Показувати Нору на сайті" />
+            onChange={(_, isEnabled) => change({ isEnabled })} />} label="Показувати маскота на сайті" />
           <TextField select label="Режим поведінки" size="small" value={current.behaviorMode} disabled={save.isPending}
             sx={{ width: 'min(100%, 240px)' }} onChange={(event) => change({ behaviorMode: event.target.value as NoraSettings['behaviorMode'] })}>
             <MenuItem value="calm">Спокійний</MenuItem>
             <MenuItem value="active">Активний</MenuItem>
           </TextField>
           <FormControlLabel control={<Switch checked={current.autonomousExploration} disabled={save.isPending}
-            onChange={(_, autonomousExploration) => change({ autonomousExploration })} />} label="Дозволити самостійні прогулянки" />
+            onChange={(_, autonomousExploration) => change({ autonomousExploration })} />} label="Самостійні прогулянки" />
           <Typography variant="body2" color="text.secondary">Прогулянки доступні в активному режимі, коли на сторінці є безпечне місце.</Typography>
         </Stack>
       </CardContent>
@@ -97,7 +97,7 @@ export function AdminNoraPage() {
           <Stack gap={1.5} justifyContent="center" alignItems="flex-start">
             <Typography variant="h5" component="p">{appearanceLabel(effectiveAppearance)}</Typography>
             <Stack direction="row" gap={1} flexWrap="wrap">
-              <Chip label={current.isEnabled ? 'Нора увімкнена' : 'Нора вимкнена'} variant="outlined" size="small" />
+              <Chip label={current.isEnabled ? 'Маскот увімкнений' : 'Маскот вимкнений'} variant="outlined" size="small" />
               <Chip label={selection === 'auto' ? 'Автоматичний режим' : 'Ручний режим'} size="small" />
             </Stack>
             <Typography variant="body2" color="text.secondary">Сезон за київським часом — {appearanceLabel(season)}</Typography>
@@ -114,7 +114,7 @@ export function AdminNoraPage() {
     <Box component="section" aria-labelledby="nora-appearances">
       <Typography id="nora-appearances" variant="h6" component="h2" sx={{ mb: 1.5 }}>Зовнішній вигляд</Typography>
       <FormControlLabel sx={{ mb: 1.5 }} control={<Switch checked={current.seasonalEffectsEnabled} disabled={save.isPending}
-        onChange={(_, seasonalEffectsEnabled) => change({ seasonalEffectsEnabled })} />} label="Сезонні декоративні ефекти" />
+        onChange={(_, seasonalEffectsEnabled) => change({ seasonalEffectsEnabled })} />} label="Сезонне оформлення" />
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'repeat(2, minmax(0, 1fr))',
         sm: 'repeat(3, minmax(0, 1fr))', lg: 'repeat(4, minmax(0, 1fr))' }, gap: 1.5 }}>
         {appearanceOptions.map((option) => (
@@ -143,8 +143,8 @@ export function AdminNoraPage() {
         </Box>
       </CardContent>
     </Card>
-    {save.isSuccess && <Alert severity="success">Налаштування Нори збережено.</Alert>}
-    {save.isError && <Alert severity="error">{getApiErrorMessage(save.error, 'Не вдалося зберегти налаштування Нори.')}</Alert>}
+    {save.isSuccess && <Alert severity="success">Налаштування маскота збережено.</Alert>}
+    {save.isError && <Alert severity="error">{getApiErrorMessage(save.error, 'Не вдалося зберегти налаштування маскота.')}</Alert>}
     <Stack direction={{ xs: 'column', sm: 'row' }} gap={1.5}>
       <Button variant="contained" disabled={!dirty || save.isPending} onClick={() => save.mutate(current)}>
         {save.isPending ? 'Зберігаємо…' : 'Зберегти налаштування'}

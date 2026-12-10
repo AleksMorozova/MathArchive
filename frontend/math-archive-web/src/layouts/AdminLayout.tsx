@@ -54,7 +54,7 @@ export function AdminLayout() {
       <Button component={NavLink} to="/admin/assistant/statistics" end startIcon={<BarChartIcon />} onClick={() => setOpen(false)}>Статистика AI-помічника</Button>
       <Button component={NavLink} to="/admin/tests" startIcon={<AssignmentTurnedInIcon />} onClick={() => setOpen(false)}>Тести</Button>
       <Button component={NavLink} to="/admin/students" startIcon={<GroupIcon />} onClick={() => setOpen(false)}>Учні</Button>
-      <Button component={NavLink} to="/admin/nora" startIcon={<PetsIcon />} onClick={() => setOpen(false)}>Нора</Button>
+      <Button component={NavLink} to="/admin/nora" startIcon={<PetsIcon />} onClick={() => setOpen(false)}>Маскот</Button>
       <Button startIcon={<LogoutIcon />} onClick={signOut}>Вийти</Button>
     </Stack>
   );
