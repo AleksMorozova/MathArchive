@@ -60,6 +60,12 @@ public sealed class AiUsageCostIntegrationTests(ApiIntegrationFixture fixture) :
             await db.SaveChangesAsync();
         }
 
+        await using (var db = Context())
+        {
+            var data = await new AiUsageRepository(db).GetBreakdownAsync(new AiUsageQuery(null, null, null, null, null), default);
+            Assert.Equal(3, data.DaysUtc.Count);
+        }
+
         using var admin = await fixture.CreateAuthorizedClientAsync();
         const string range = "from=2026-09-10T00%3A00%3A00Z&to=2026-09-12T00%3A00%3A00Z";
         var summary = await admin.GetFromJsonAsync<AiUsageSummary>(
@@ -76,6 +82,10 @@ public sealed class AiUsageCostIntegrationTests(ApiIntegrationFixture fixture) :
         Assert.Equal(100, summary.TotalTokens);
         Assert.Equal(0.3m, summary.EstimatedCostUsd);
         Assert.Equal(200m, summary.AverageDurationMilliseconds);
+        var breakdown = Assert.IsType<AiUsageBreakdown>(summary.Breakdown);
+        Assert.Equal(new[] { "2026-09-10", "2026-09-11" }, breakdown.DaysUtc.Select(x => x.Label));
+        Assert.Equal(0.3m, Assert.Single(breakdown.Models).EstimatedCostUsd);
+        Assert.Equal(2, Assert.Single(breakdown.Operations).Requests);
 
         var failed = await admin.GetFromJsonAsync<AiUsageSummary>(
             $"/api/admin/ai-usage/summary?{range}&status=Failed&model=gpt-5.6-luna&operation=materialanalysis",
@@ -84,6 +94,10 @@ public sealed class AiUsageCostIntegrationTests(ApiIntegrationFixture fixture) :
         Assert.Equal(0, failed.Succeeded);
         Assert.Equal(1, failed.Failed);
         Assert.Equal(0.2m, failed.EstimatedCostUsd);
+        Assert.Equal("2026-09-11", Assert.Single(failed.Breakdown!.DaysUtc).Label);
+        using var anonymous = fixture.CreateClient();
+        Assert.Equal(System.Net.HttpStatusCode.Unauthorized,
+            (await anonymous.GetAsync("/api/admin/ai-usage/summary")).StatusCode);
     }
 
     private MathArchiveDbContext Context() => new(new DbContextOptionsBuilder<MathArchiveDbContext>()

@@ -144,6 +144,32 @@ describe('public assistant chat', () => {
     fireEvent.click(screen.getByRole('button', { name: 'AI-помічник' }));
     expect(await screen.findByText('Знайдено матеріал.')).toBeInTheDocument();
   });
+  it('preserves one active request through expanded and full-screen modes', async () => {
+    let resolve!: (answer: Awaited<ReturnType<typeof askAssistant>>) => void;
+    vi.mocked(askAssistant).mockImplementation(() => new Promise(done => { resolve = done; }));
+    renderLayout();
+    fireEvent.click(await screen.findByRole('button', { name: 'AI-помічник' }));
+    const mascot = await screen.findByRole('button', { name: 'Відкрити меню маскота' });
+    const dialog = screen.getByRole('dialog', { name: 'AI-помічник' });
+    expect(dialog).not.toHaveAttribute('aria-modal');
+    fireEvent.click(screen.getByRole('button', { name: 'Розширити вікно' }));
+    const handle = screen.getByRole('button', { name: 'Змінити розмір вікна стрілками' });
+    fireEvent.keyDown(handle, { key: 'ArrowLeft' });
+    const input = await screen.findByLabelText('Твоє запитання', {}, { timeout: 10000 });
+    fireEvent.change(input, { target: { value: 'Поясни дроби' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(askAssistant).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByRole('button', { name: 'На весь екран' }));
+    expect(dialog).toHaveAttribute('aria-modal', 'true');
+    expect(await screen.findByLabelText('Твоє запитання')).toBe(input);
+    expect(dialog).not.toHaveTextContent(/\bNora\b|Нора/);
+    await act(async () => resolve({ requestId: 'test', answer: 'Дріб має чисельник і знаменник.', sources: [], generalKnowledge: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'Відновити вікно' }));
+    expect(screen.getByRole('button', { name: 'Змінити розмір вікна стрілками' })).toBeInTheDocument();
+    expect(await screen.findByText('Дріб має чисельник і знаменник.')).toBeInTheDocument();
+    expect(askAssistant).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('button', { name: 'Відкрити меню маскота' })).toBe(mascot);
+  });
   it('uses a full-screen closeable dialog on a mobile viewport', async () => {
     const original = window.matchMedia;
     window.matchMedia = vi.fn().mockImplementation((query: string) => ({ matches: query.includes('max-width'), media: query,
@@ -151,7 +177,7 @@ describe('public assistant chat', () => {
     try {
       renderLayout(); fireEvent.click(await screen.findByRole('button', { name: 'AI-помічник' }));
       const dialog = await screen.findByRole('dialog', { name: 'AI-помічник' });
-      expect(dialog).toHaveClass('MuiDialog-paperFullScreen');
+      expect(dialog).toHaveAttribute('aria-modal', 'true');
       expect(await screen.findByLabelText('Твоє запитання', {}, { timeout: 10000 })).toBeEnabled();
       expect(screen.getByRole('button', { name: 'Закрити AI-помічника' })).toBeInTheDocument();
     } finally { window.matchMedia = original; }

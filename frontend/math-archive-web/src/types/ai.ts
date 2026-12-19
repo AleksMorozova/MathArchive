@@ -6,7 +6,9 @@ export interface MaterialAnalysisResult {
   description: string | null; confidence: FieldConfidence; requiresReview: boolean;
 }
 export type AiRequestStatus = 'Succeeded' | 'Failed' | 'TimedOut' | 'Cancelled';
+export interface AiUsageBucket { label: string; requests: number; estimatedCostUsd: number | null }
 export interface AiUsageSummary {
+  breakdown?: { daysUtc: AiUsageBucket[]; operations: AiUsageBucket[]; models: AiUsageBucket[] };
   requestsForPeriod: number; succeeded: number; failed: number;
   inputTokens: number; outputTokens: number; totalTokens: number; estimatedCostUsd: number | null;
   averageDurationMilliseconds: number | null; monthlyWarningLimitUsd: number | null; limitUsagePercent: number;

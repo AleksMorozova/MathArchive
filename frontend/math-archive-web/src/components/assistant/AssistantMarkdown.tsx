@@ -2,6 +2,7 @@ import { Box } from '@mui/material';
 import Markdown from 'react-markdown';
 import remarkMath from 'remark-math-extended';
 import remarkBreaks from 'remark-breaks';
+import remarkGfm from 'remark-gfm';
 import rehypeKatex from 'rehype-katex';
 import 'katex/dist/katex.min.css';
 
@@ -19,10 +20,12 @@ export function AssistantMarkdown({ text }: { text: string }) {
     '& a': { color: '#082B5C', textDecorationColor: '#E8AE18', textUnderlineOffset: '3px' },
     '& pre': { bgcolor: '#EAF5FC', p: 1.5, borderRadius: 2, overflowX: 'auto' },
     '& code:not(.language-math)': { fontSize: '0.9em', bgcolor: '#EAF5FC', px: 0.5, borderRadius: 0.5 },
+    '& table': { display: 'block', maxWidth: '100%', overflowX: 'auto', borderCollapse: 'collapse' },
+    '& :is(th, td)': { p: 1, border: '1px solid #D6E1EC' },
     '& .katex-display': { maxWidth: '100%', overflowX: 'auto', overflowY: 'hidden', py: 1, my: 1.5 },
     '& .katex': { overflowWrap: 'normal', fontSize: '1.08em' }, '& blockquote': { m: 0, pl: 2, borderLeft: '3px solid #E8AE18' },
   }}>
-    <Markdown skipHtml urlTransform={safeUrl} remarkPlugins={[remarkMath, remarkBreaks]}
+    <Markdown skipHtml urlTransform={safeUrl} remarkPlugins={[remarkMath, remarkBreaks, [remarkGfm, { singleTilde: false }]]}
       rehypePlugins={[[rehypeKatex, { trust: false, strict: 'ignore', maxExpand: 500, maxSize: 20 }]]}
       components={{
         a: ({ href, children }) => href ? <a href={href} target={href.startsWith('http') ? '_blank' : undefined} rel="noopener noreferrer">{children}</a> : <span>{children}</span>,

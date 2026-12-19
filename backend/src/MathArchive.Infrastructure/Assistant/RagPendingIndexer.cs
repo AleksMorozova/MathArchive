@@ -9,41 +9,51 @@ using Microsoft.Extensions.Logging;
 namespace MathArchive.Infrastructure.Assistant;
 
 // Single-instance, sequential processing of the existing persisted index states.
-// No in-memory work list: Pending/Indexing survives restart; Failed requires an admin retry.
+// Persisted pending and interrupted work survives restart.
 public sealed class RagPendingIndexer(IServiceScopeFactory scopes, ILogger<RagPendingIndexer> logger) : BackgroundService
 {
+    private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan DeferredInterval = TimeSpan.FromMinutes(1);
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         while (!stoppingToken.IsCancellationRequested)
         {
-            var delay = TimeSpan.FromSeconds(5);
+            var delay = PollInterval;
             try
             {
                 await using var scope = scopes.CreateAsyncScope();
-                await ProcessPendingAsync(scope.ServiceProvider, stoppingToken);
+                delay = await ProcessPendingAsync(scope.ServiceProvider, stoppingToken);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { return; }
-            catch (AssistantException ex) when (ex.Category is "DailyBudget" or "Disabled")
-            {
-                delay = TimeSpan.FromMinutes(1);
-                logger.LogInformation("Pending RAG processing paused: {Category}", ex.Category);
-            }
             catch (Exception ex) { logger.LogError(ex, "Pending RAG processing failed; persisted work will be retried"); }
             try { await Task.Delay(delay, stoppingToken); }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { return; }
         }
     }
 
-    public static async Task ProcessPendingAsync(IServiceProvider services, CancellationToken ct)
+    public static async Task<TimeSpan> ProcessPendingAsync(IServiceProvider services, CancellationToken ct)
     {
         var store = services.GetRequiredService<IAssistantStore>();
         var settings = await store.GetSettingsAsync(ct);
-        if (!settings.RagEnabled || await store.DailySpendAsync(DateOnly.FromDateTime(DateTime.UtcNow), ct) >= settings.DailyBudgetUsd) return;
+        if (!settings.RagEnabled || await store.DailySpendAsync(DateOnly.FromDateTime(DateTime.UtcNow), ct) >= settings.DailyBudgetUsd)
+            return DeferredInterval;
         var db = services.GetRequiredService<MathArchiveDbContext>();
         var ids = await db.Set<RagIndexState>().AsNoTracking()
-            .Where(x => x.Status == "Pending" || x.Status == "Indexing")
+            .Where(x => x.Status == "Pending" || x.Status == "Indexing" ||
+                x.Status == RagIndexState.PendingVision || x.Status == RagIndexState.IndexingVision ||
+                (x.Status == "Failed" && (x.ExtractionError == "DailyBudget" || x.ExtractionError == "Disabled")))
             .OrderBy(x => x.MaterialId).Select(x => x.MaterialId).Take(20).ToArrayAsync(ct);
         var indexer = services.GetRequiredService<IRagIndexer>();
-        foreach (var id in ids) await indexer.IndexAsync(id, false, ct);
+        try
+        {
+            foreach (var id in ids) await indexer.IndexAsync(id, false, ct);
+        }
+        catch (AssistantException ex) when (ex.Category is "DailyBudget" or "Disabled")
+        {
+            // The next reservation can fail even when total spend is below the cap.
+            return DeferredInterval;
+        }
+        return PollInterval;
     }
 }

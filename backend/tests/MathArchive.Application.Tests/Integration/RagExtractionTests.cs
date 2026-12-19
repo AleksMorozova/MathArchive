@@ -32,19 +32,27 @@ public sealed class RagExtractionTests(ApiIntegrationFixture fixture) : IAsyncLi
         public int Calls;
         public bool Fail;
         public string Text = "Лінійне рівняння ax + b = 0. Приклад: 2x + 4 = 0. [Нерозбірливо]";
-        public Task<ProviderResult> ExtractAsync(string model, string instructions, IReadOnlyList<VisionInput> inputs, int maxOutputTokens, CancellationToken ct)
+        public Func<Task>? BeforeResult;
+        public async Task<ProviderResult> ExtractAsync(string model, string instructions, IReadOnlyList<VisionInput> inputs, int maxOutputTokens, CancellationToken ct)
         {
             Calls++;
             Assert.Contains("do not explain, solve", instructions);
             Assert.InRange(inputs.Sum(x => x.Units), 1, 5);
             if (Fail) throw new IOException("fake failure");
-            return Task.FromResult(new ProviderResult(Text, 100, 50));
+            if (BeforeResult is not null) await BeforeResult();
+            return new ProviderResult(Text, 100, 50);
         }
     }
     private sealed class Storage(byte[] bytes) : IFileStorage
     {
         public int Reads;
-        public Task<Stream?> TryOpenReadAsync(string name, CancellationToken ct) { Reads++; return Task.FromResult<Stream?>(new MemoryStream(bytes)); }
+        public Func<Task>? BeforeRead;
+        public async Task<Stream?> TryOpenReadAsync(string name, CancellationToken ct)
+        {
+            Reads++;
+            if (BeforeRead is not null) await BeforeRead();
+            return new MemoryStream(bytes);
+        }
         public Task<StoredFileResult> SaveAsync(Stream stream, string name, string type, CancellationToken ct) =>
             Task.FromResult(new StoredFileResult(name, Guid.NewGuid() + Path.GetExtension(name), type, bytes.Length));
         public Task DeleteAsync(string name, CancellationToken ct) => throw new NotSupportedException();
@@ -103,45 +111,42 @@ public sealed class RagExtractionTests(ApiIntegrationFixture fixture) : IAsyncLi
     }
     private static DocumentService Documents(Harness h) => new(new DocumentRepository(h.Db), h.Files, new Clock(),
         new DocumentMetadataValidator(), new InlineValidator<UploadedFile>(), NullLogger<DocumentService>.Instance);
-    private static async Task RunPendingAsync(Harness h)
+    private static async Task<TimeSpan> RunPendingAsync(Harness h)
     {
         // Drive the same production tick, with zero network-capable providers.
         var services = new ServiceCollection().AddSingleton(h.Db).AddSingleton<IAssistantStore>(h.Store)
             .AddSingleton<IRagIndexer>(h.Indexer).BuildServiceProvider();
-        await RagPendingIndexer.ProcessPendingAsync(services, default);
+        return await RagPendingIndexer.ProcessPendingAsync(services, default);
     }
-    [Theory]
-    [InlineData(false, false)]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    public async Task PNG_upload_commits_pending_before_AI_and_survives_provider_failures(bool visionFails, bool embeddingFails)
+    [Fact]
+    public async Task PNG_upload_stays_available_and_worker_requires_explicit_vision()
     {
         using var h = new Harness(Context(), [1, 2, 3]);
-        h.Vision.Fail = visionFails; h.Embeddings.Fail = embeddingFails;
-        h.Store.Settings.Enabled = false;
         var dto = await Documents(h).CreateAsync(new CreateDocumentCommand(
             new DocumentMetadata("Натуральні числа", "Опис", 5, "Числа", DocumentType.Theory),
             new UploadedFile(new MemoryStream([1, 2, 3]), "numbers.png", "image/png", 3)), default);
-        Assert.Equal(0, h.Vision.Calls); Assert.Empty(h.Embeddings.Inputs);
         Assert.Equal("Pending", (await h.StateAsync(dto.Id)).Status);
         await RunPendingAsync(h);
         Assert.True(await h.Db.Documents.AnyAsync(d => d.Id == dto.Id));
-        Assert.Equal(visionFails || embeddingFails ? "Failed" : "Indexed", (await h.StateAsync(dto.Id)).Status);
+        Assert.Equal("NeedsText", (await h.StateAsync(dto.Id)).Status);
+        Assert.Equal(0, h.Vision.Calls);
+        Assert.Empty(h.Embeddings.Inputs);
+        h.Embeddings.Fail = true;
+        await h.Indexer.ExtractVisionAsync(dto.Id, default);
+        Assert.Equal("Failed", (await h.StateAsync(dto.Id)).Status);
+        Assert.NotNull((await h.StateAsync(dto.Id)).ExtractedText);
+        h.Embeddings.Fail = false;
+        await h.Indexer.IndexAsync(dto.Id, false, default);
         Assert.Equal(1, h.Vision.Calls);
-        if (embeddingFails)
-        {
-            Assert.NotNull((await h.StateAsync(dto.Id)).ExtractedText);
-            h.Embeddings.Fail = false;
-            await h.Indexer.IndexAsync(dto.Id, false, default);
-            Assert.Equal(1, h.Vision.Calls); Assert.Equal("Indexed", (await h.StateAsync(dto.Id)).Status);
-        }
+        Assert.Equal("Indexed", (await h.StateAsync(dto.Id)).Status);
     }
+
     [Fact]
     public async Task Image_metadata_reuses_vision_but_replacement_clears_old_approval_and_extracts_again()
     {
         using var h = new Harness(Context(), [1, 2, 3]);
         var d = await h.AddAsync(".png");
-        await h.Indexer.IndexAsync(d.Id, false, default);
+        await h.Indexer.ExtractVisionAsync(d.Id, default);
         await Documents(h).UpdateAsync(d.Id, new UpdateDocumentCommand(
             new DocumentMetadata("Інша назва", "Інший опис", 8, "Інша тема", DocumentType.Theory), null), default);
         await RunPendingAsync(h);
@@ -155,6 +160,9 @@ public sealed class RagExtractionTests(ApiIntegrationFixture fixture) : IAsyncLi
         Assert.Null((await h.StateAsync(d.Id)).ApprovedText);
         Assert.Null((await h.StateAsync(d.Id)).ExtractedText);
         await RunPendingAsync(h);
+        Assert.Equal("NeedsText", (await h.StateAsync(d.Id)).Status);
+        Assert.Equal(1, h.Vision.Calls);
+        await h.Indexer.ExtractVisionAsync(d.Id, default);
         Assert.Equal(2, h.Vision.Calls); Assert.Equal("Indexed", (await h.StateAsync(d.Id)).Status);
         Assert.Single(await h.Db.Set<RagChunk>().ToArrayAsync());
     }
@@ -163,7 +171,7 @@ public sealed class RagExtractionTests(ApiIntegrationFixture fixture) : IAsyncLi
     {
         using var h = new Harness(Context(), [1, 2, 3]);
         var d = await h.AddAsync(".png");
-        h.Db.Add(new RagIndexState { MaterialId = d.Id, Status = "Indexing" }); await h.Db.SaveChangesAsync();
+        h.Db.Add(new RagIndexState { MaterialId = d.Id, Status = RagIndexState.IndexingVision }); await h.Db.SaveChangesAsync();
         h.Store.Settings.Enabled = false;
         await RunPendingAsync(h);
         Assert.Equal("Indexed", (await h.StateAsync(d.Id)).Status); Assert.Equal(1, h.Vision.Calls);
@@ -174,7 +182,7 @@ public sealed class RagExtractionTests(ApiIntegrationFixture fixture) : IAsyncLi
     {
         using var h = new Harness(Context(), [1, 2, 3]); var d = await h.AddAsync(".png");
         h.Store.Settings.Enabled = false;
-        await h.Indexer.ReindexAsync(default);
+        await h.Indexer.ReindexAsync(RagExtractionMode.AllowVision, default);
         var chunk = await h.Db.Set<RagChunk>().AsNoTracking().SingleAsync();
         var text = (await h.StateAsync(d.Id)).ExtractedText;
         h.Store.Settings.RagEnabled = false;
@@ -187,14 +195,14 @@ public sealed class RagExtractionTests(ApiIntegrationFixture fixture) : IAsyncLi
         h.Store.Settings.RagEnabled = true;
         await RunPendingAsync(h);
         Assert.Equal("Indexed", (await h.StateAsync(d.Id)).Status);
-        await h.Indexer.ReindexAsync(default);
+        await h.Indexer.ReindexAsync(RagExtractionMode.NativeOnly, default);
         Assert.Equal(1, h.Vision.Calls); Assert.Single(h.Embeddings.Inputs);
         Assert.Single(await h.Db.Set<RagChunk>().ToArrayAsync());
     }
     [Fact]
     public async Task Missing_archive_can_be_scheduled_without_indexing_in_HTTP_request()
     {
-        using var h = new Harness(Context(), [1, 2, 3]); var d = await h.AddAsync(".png");
+        using var h = new Harness(Context(), Pdf(true)); var d = await h.AddAsync(".pdf");
         using var anonymous = fixture.CreateClient();
         Assert.Equal(System.Net.HttpStatusCode.Unauthorized, (await anonymous.PostAsync("/api/admin/assistant/rag/pending", null)).StatusCode);
         using var admin = await fixture.CreateAuthorizedClientAsync();
@@ -203,21 +211,21 @@ public sealed class RagExtractionTests(ApiIntegrationFixture fixture) : IAsyncLi
         await RunPendingAsync(h);
         Assert.Equal("Indexed", (await h.StateAsync(d.Id)).Status);
         Assert.Equal(System.Net.HttpStatusCode.Accepted, (await admin.PostAsync("/api/admin/assistant/rag/pending", null)).StatusCode);
-        await RunPendingAsync(h); Assert.Equal(1, h.Vision.Calls);
+        await RunPendingAsync(h); Assert.Single(h.Embeddings.Inputs); Assert.Equal(0, h.Vision.Calls);
     }
     [Fact]
     public async Task Unreadable_OCR_retains_manual_text_path_without_embedding()
     {
         using var h = new Harness(Context(), [1, 2, 3]); var d = await h.AddAsync(".png");
         h.Vision.Text = "[Нерозбірливо]";
-        await h.Indexer.IndexAsync(d.Id, false, default);
+        await h.Indexer.ExtractVisionAsync(d.Id, default);
         Assert.Equal("NeedsText", (await h.StateAsync(d.Id)).Status); Assert.Empty(h.Embeddings.Inputs);
     }
     [Fact]
     public async Task Changed_embedding_model_is_scheduled_as_stale_without_another_vision_call()
     {
         using var h = new Harness(Context(), [1, 2, 3]); var d = await h.AddAsync(".png");
-        await h.Indexer.IndexAsync(d.Id, false, default);
+        await h.Indexer.ExtractVisionAsync(d.Id, default);
         h.Store.Settings.EmbeddingModel = "other-embedding";
         await h.Indexer.ScheduleMissingAsync(null, default);
         Assert.Equal("Pending", (await h.StateAsync(d.Id)).Status);
@@ -230,18 +238,18 @@ public sealed class RagExtractionTests(ApiIntegrationFixture fixture) : IAsyncLi
     [Fact]
     public async Task Batch_stops_on_budget_rejection_preserves_completed_materials_and_resumes_without_duplicates()
     {
-        using var h = new Harness(Context(), [1, 2, 3]);
-        for (var i = 0; i < 3; i++) await h.AddAsync(".png");
+        using var h = new Harness(Context(), Pdf(true));
+        for (var i = 0; i < 3; i++) await h.AddAsync(".pdf");
         await h.Indexer.ScheduleMissingAsync(null, default);
         h.Embeddings.AfterEmbedding = () => h.Store.AllowSpend = false;
-        var error = await Assert.ThrowsAsync<AssistantException>(() => RunPendingAsync(h));
-        Assert.Equal("DailyBudget", error.Category);
+        Assert.Equal(TimeSpan.FromMinutes(1), await RunPendingAsync(h));
         Assert.Equal(1, await h.Db.Set<RagIndexState>().CountAsync(x => x.Status == "Indexed"));
-        Assert.Equal(1, await h.Db.Set<RagIndexState>().CountAsync(x => x.Status == "Pending"));
-        Assert.Equal(1, h.Vision.Calls);
+        Assert.Equal(2, await h.Db.Set<RagIndexState>().CountAsync(x => x.Status == "Pending"));
+        Assert.Single(await h.Db.Set<RagIndexState>().Where(x => x.ExtractionError == "DailyBudget").ToArrayAsync());
+        Assert.Single(h.Embeddings.Inputs);
         h.Store.AllowSpend = true; h.Embeddings.AfterEmbedding = null;
-        await h.Indexer.ScheduleMissingAsync(null, default); await RunPendingAsync(h);
-        Assert.Equal(3, h.Vision.Calls);
+        await RunPendingAsync(h);
+        Assert.Equal(3, h.Embeddings.Inputs.Count);
         Assert.Equal(3, await h.Db.Set<RagChunk>().CountAsync());
         Assert.Equal(3, await h.Db.Set<RagIndexState>().CountAsync(x => x.Status == "Indexed"));
     }
@@ -261,12 +269,12 @@ public sealed class RagExtractionTests(ApiIntegrationFixture fixture) : IAsyncLi
     {
         using var h = new Harness(Context(), extension == ".pdf" ? Pdf(true) : Office(extension == ".docx" ? "word/document.xml" : "ppt/slides/slide1.xml"));
         var d = await h.AddAsync(extension);
-        await h.Indexer.ReindexAsync(default, true);
+        await h.Indexer.ReindexAsync(RagExtractionMode.AllowVision, default);
         var state = await h.StateAsync(d.Id);
         Assert.Equal("Indexed", state.Status); Assert.Equal(method, state.ExtractionMethod);
         Assert.Equal(0, h.Vision.Calls); Assert.Equal(1, h.Files.Reads);
         var calls = h.Embeddings.Inputs.Count;
-        await h.Indexer.ReindexAsync(default, true);
+        await h.Indexer.ReindexAsync(RagExtractionMode.AllowVision, default);
         Assert.Equal(calls, h.Embeddings.Inputs.Count); Assert.Equal(1, h.Files.Reads);
         Assert.Equal(0, h.Vision.Calls);
     }
@@ -277,16 +285,16 @@ public sealed class RagExtractionTests(ApiIntegrationFixture fixture) : IAsyncLi
     {
         using var h = new Harness(Context(), extension == ".pdf" ? Pdf(false) : [1, 2, 3]);
         var d = await h.AddAsync(extension);
-        await h.Indexer.ReindexAsync(default, false);
+        await h.Indexer.ReindexAsync(RagExtractionMode.NativeOnly, default);
         Assert.Equal("NeedsText", (await h.StateAsync(d.Id)).Status); Assert.Equal(0, h.Vision.Calls);
-        await h.Indexer.ReindexAsync(default, true);
+        await h.Indexer.ReindexAsync(RagExtractionMode.AllowVision, default);
         var state = await h.StateAsync(d.Id);
         Assert.Equal("Indexed", state.Status); Assert.Equal("Vision/OCR", state.ExtractionMethod);
         Assert.Contains("ax + b", state.ExtractedText); Assert.NotNull(state.ExtractedAt);
         Assert.Contains("IndexVision", h.Store.Last!.ExecutionsJson);
         Assert.True(h.Store.Last.CostUsd > 0);
         Assert.Single(h.Embeddings.Inputs); Assert.Equal(1, h.Vision.Calls);
-        await h.Indexer.ReindexAsync(default, true);
+        await h.Indexer.ReindexAsync(RagExtractionMode.AllowVision, default);
         Assert.Equal(1, h.Vision.Calls); Assert.Single(h.Embeddings.Inputs);
         state = await h.StateAsync(d.Id); state.ApprovedText = "Перевірений текст: ax + b = 0.";
         await h.Db.SaveChangesAsync();
@@ -299,7 +307,7 @@ public sealed class RagExtractionTests(ApiIntegrationFixture fixture) : IAsyncLi
     {
         using var h = new Harness(Context(), [1, 2, 3]);
         var d = await h.AddAsync(".png", "Учитель перевірив формулу: x = -b/a.");
-        await h.Indexer.ReindexAsync(default, true); await h.Indexer.ReindexAsync(default, true);
+        await h.Indexer.ReindexAsync(RagExtractionMode.AllowVision, default); await h.Indexer.ReindexAsync(RagExtractionMode.AllowVision, default);
         Assert.Equal(0, h.Files.Reads); Assert.Equal(0, h.Vision.Calls);
         Assert.Single(h.Embeddings.Inputs); var state = await h.StateAsync(d.Id);
         Assert.Equal("Teacher Approved", state.ExtractionMethod); Assert.Contains("Учитель", state.ApprovedText);
@@ -323,12 +331,12 @@ public sealed class RagExtractionTests(ApiIntegrationFixture fixture) : IAsyncLi
     public async Task Failed_vision_is_retryable_and_completed_bulk_retry_does_not_repeat_paid_work()
     {
         using var h = new Harness(Context(), [1, 2, 3]); var d = await h.AddAsync(".png");
-        h.Vision.Fail = true; await h.Indexer.ReindexAsync(default, true);
+        h.Vision.Fail = true; await h.Indexer.ReindexAsync(RagExtractionMode.AllowVision, default);
         Assert.Equal("Failed", (await h.StateAsync(d.Id)).Status); Assert.Empty(h.Embeddings.Inputs);
         Assert.Contains("IndexVision", h.Store.Last!.ExecutionsJson);
-        h.Vision.Fail = false; await h.Indexer.ReindexAsync(default, true);
+        h.Vision.Fail = false; await h.Indexer.ReindexAsync(RagExtractionMode.AllowVision, default);
         Assert.Equal("Indexed", (await h.StateAsync(d.Id)).Status); Assert.Equal(2, h.Vision.Calls);
-        await h.Indexer.ReindexAsync(default, true); Assert.Equal(2, h.Vision.Calls);
+        await h.Indexer.ReindexAsync(RagExtractionMode.AllowVision, default); Assert.Equal(2, h.Vision.Calls);
     }
     [Theory]
     [InlineData(true, false)]
@@ -337,23 +345,29 @@ public sealed class RagExtractionTests(ApiIntegrationFixture fixture) : IAsyncLi
     {
         using var h = new Harness(Context(), [1, 2, 3]); var d = await h.AddAsync(".png");
         h.Store.Settings.Enabled = enabled; h.Store.Settings.RagEnabled = rag;
-        await Assert.ThrowsAsync<AssistantException>(() => h.Indexer.ReindexAsync(default, true));
+        await Assert.ThrowsAsync<AssistantException>(() => h.Indexer.ReindexAsync(RagExtractionMode.AllowVision, default));
         await h.Indexer.ExtractVisionAsync(d.Id, default);
         Assert.Equal(0, h.Vision.Calls); Assert.Empty(h.Embeddings.Inputs);
     }
     [Fact]
     public async Task Exhausted_daily_budget_blocks_provider_and_retains_retryable_state()
     {
-        using var h = new Harness(Context(), [1, 2, 3]); var d = await h.AddAsync(".png"); h.Store.AllowSpend = false;
-        var ex = await Assert.ThrowsAsync<AssistantException>(() => h.Indexer.ReindexAsync(default, true));
+        using var h = new Harness(Context(), [1, 2, 3]); var d = await h.AddAsync(".png"); h.Store.Spent = h.Store.Settings.DailyBudgetUsd - 0.000000001m;
+        var ex = await Assert.ThrowsAsync<AssistantException>(() => h.Indexer.ReindexAsync(RagExtractionMode.AllowVision, default));
         Assert.Equal("DailyBudget", ex.Category); Assert.Equal(0, h.Vision.Calls);
-        Assert.Equal("Failed", (await h.StateAsync(d.Id)).Status);
+        Assert.Equal(RagIndexState.PendingVision, (await h.StateAsync(d.Id)).Status);
+        Assert.Equal(TimeSpan.FromMinutes(1), await RunPendingAsync(h));
+        Assert.Equal(0, h.Vision.Calls);
+        h.Store.Spent = 0; // Simulate the next UTC budget window.
+        await RunPendingAsync(h);
+        Assert.Equal("Indexed", (await h.StateAsync(d.Id)).Status);
+        Assert.Equal(1, h.Vision.Calls);
     }
     [Fact]
     public async Task Over_page_limit_stays_manual_without_sending_partial_pdf()
     {
         using var h = new Harness(Context(), Pdf(false, 6)); var d = await h.AddAsync(".pdf");
-        await h.Indexer.ReindexAsync(default, true);
+        await h.Indexer.ReindexAsync(RagExtractionMode.AllowVision, default);
         var state = await h.StateAsync(d.Id);
         Assert.Equal("NeedsText", state.Status); Assert.Equal("UnsupportedOrOverLimit", state.ExtractionError);
         Assert.Equal(0, h.Vision.Calls);
@@ -396,16 +410,130 @@ public sealed class RagExtractionTests(ApiIntegrationFixture fixture) : IAsyncLi
         using var h = new Harness(Context(), [1, 2, 3]);
         var text = string.Join('\n', Enumerable.Repeat("Linear equation: ax + b = 0. Example: 2x + 4 = 0.", 150));
         var d = await h.AddAsync(".png", text);
-        await h.Indexer.ReindexAsync(default);
+        await h.Indexer.ReindexAsync(RagExtractionMode.NativeOnly, default);
         Assert.True(h.Embeddings.Inputs.Count > 1);
         Assert.All(h.Embeddings.Inputs, input => {
             Assert.Contains(d.Title, input); Assert.Contains(d.Topic, input);
             Assert.Contains(d.Description!, input); Assert.Contains("Клас: 7", input);
         });
         var count = h.Embeddings.Inputs.Count;
-        await h.Indexer.ReindexAsync(default, true);
+        await h.Indexer.ReindexAsync(RagExtractionMode.AllowVision, default);
         Assert.Equal(count, h.Embeddings.Inputs.Count);
         Assert.Equal(count, await h.Db.Set<RagChunk>().CountAsync());
         Assert.Equal(0, h.Vision.Calls); Assert.Equal(0, h.Files.Reads);
     }
+
+    [Fact]
+    public async Task Legacy_budget_failure_resumes_without_an_operator_retry()
+    {
+        using var h = new Harness(Context(), Pdf(true));
+        var d = await h.AddAsync(".pdf");
+        h.Db.Add(new RagIndexState { MaterialId = d.Id, Status = "Failed", ExtractionError = "DailyBudget" });
+        await h.Db.SaveChangesAsync();
+        await RunPendingAsync(h);
+        Assert.Equal("Indexed", (await h.StateAsync(d.Id)).Status);
+        Assert.Single(h.Embeddings.Inputs);
+        Assert.Equal(0, h.Vision.Calls);
+    }
+
+    [Fact]
+    public async Task Disabled_during_ocr_defers_embedding_until_rag_is_enabled()
+    {
+        using var h = new Harness(Context(), [1, 2, 3]);
+        var d = await h.AddAsync(".png");
+        h.Vision.BeforeResult = () => { h.Store.Settings.RagEnabled = false; return Task.CompletedTask; };
+        var error = await Assert.ThrowsAsync<AssistantException>(() => h.Indexer.ExtractVisionAsync(d.Id, default));
+        Assert.Equal("Disabled", error.Category);
+        Assert.Equal(RagIndexState.PendingVision, (await h.StateAsync(d.Id)).Status);
+        Assert.Equal("Disabled", (await h.StateAsync(d.Id)).ExtractionError);
+        Assert.Equal(TimeSpan.FromMinutes(1), await RunPendingAsync(h));
+        Assert.Empty(h.Embeddings.Inputs);
+        h.Store.Settings.RagEnabled = true;
+        await RunPendingAsync(h);
+        Assert.Equal("Indexed", (await h.StateAsync(d.Id)).Status);
+        Assert.Equal(1, h.Vision.Calls);
+        Assert.Single(h.Embeddings.Inputs);
+    }
+
+    [Fact]
+    public async Task Invalid_native_file_is_a_terminal_failure_until_requested_again()
+    {
+        using var h = new Harness(Context(), [1, 2, 3]);
+        var d = await h.AddAsync(".pdf");
+        await h.Indexer.ScheduleMissingAsync(d.Id, default);
+        await RunPendingAsync(h);
+        Assert.Equal("Failed", (await h.StateAsync(d.Id)).Status);
+        Assert.Equal("IndexFailed", (await h.StateAsync(d.Id)).ExtractionError);
+        await RunPendingAsync(h);
+        Assert.Equal(1, h.Files.Reads);
+        Assert.Empty(h.Embeddings.Inputs);
+    }
+
+    [Fact]
+    public async Task Replacement_during_native_extraction_cannot_publish_old_needs_text()
+    {
+        using var h = new Harness(Context(), Pdf(false));
+        var d = await h.AddAsync(".pdf");
+        h.Files.BeforeRead = async () =>
+        {
+            await using var writer = Context();
+            var current = await writer.Documents.SingleAsync(x => x.Id == d.Id);
+            current.ReplaceFile("new.pdf", "new-source.pdf", "application/pdf", 120, DateTimeOffset.UtcNow.AddSeconds(1));
+            await new DocumentRepository(writer).SaveChangesAsync(default);
+        };
+        await h.Indexer.IndexAsync(d.Id, false, default);
+        var state = await h.StateAsync(d.Id);
+        Assert.Equal("Pending", state.Status);
+        Assert.Equal("Pending", state.ExtractionStatus);
+        Assert.Null(state.ExtractedText);
+        Assert.Equal("Superseded", h.Store.Last!.Status);
+        Assert.Empty(h.Embeddings.Inputs);
+        Assert.Empty(await h.Db.Set<RagChunk>().ToArrayAsync());
+    }
+
+    [Fact]
+    public async Task Approval_during_vision_preserves_the_new_pending_teacher_text()
+    {
+        using var h = new Harness(Context(), [1, 2, 3]);
+        var d = await h.AddAsync(".png");
+        const string approved = "Перевірена формула від учителя: 2x + 4 = 0.";
+        h.Vision.BeforeResult = async () =>
+        {
+            await using var writer = Context();
+            var current = await writer.Set<RagIndexState>().SingleAsync(x => x.MaterialId == d.Id);
+            current.ApprovedText = approved;
+            current.ExtractionStatus = "Approved";
+            current.Status = "Pending";
+            await writer.SaveChangesAsync();
+        };
+        await h.Indexer.ExtractVisionAsync(d.Id, default);
+        var state = await h.StateAsync(d.Id);
+        Assert.Equal("Pending", state.Status);
+        Assert.Equal("Approved", state.ExtractionStatus);
+        Assert.Equal(approved, state.ApprovedText);
+        Assert.DoesNotContain("ax + b", state.ExtractedText ?? "");
+        Assert.Equal("Superseded", h.Store.Last!.Status);
+        Assert.Empty(h.Embeddings.Inputs);
+        await RunPendingAsync(h);
+        Assert.Contains(approved, Assert.Single(h.Embeddings.Inputs));
+        Assert.Equal(1, h.Vision.Calls);
+    }
+
+    [Fact]
+    public async Task Cancellation_after_embedding_requeues_without_publishing_chunks()
+    {
+        using var h = new Harness(Context(), Pdf(true));
+        using var cancellation = new CancellationTokenSource();
+        var d = await h.AddAsync(".pdf");
+        h.Embeddings.AfterEmbedding = cancellation.Cancel;
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => h.Indexer.IndexAsync(d.Id, false, cancellation.Token));
+        Assert.Equal("Cancelled", h.Store.Last!.Status);
+        Assert.Equal("Pending", (await h.StateAsync(d.Id)).Status);
+        Assert.Empty(await h.Db.Set<RagChunk>().ToArrayAsync());
+        h.Embeddings.AfterEmbedding = null;
+        await RunPendingAsync(h);
+        Assert.Equal("Indexed", (await h.StateAsync(d.Id)).Status);
+        Assert.Single(await h.Db.Set<RagChunk>().ToArrayAsync());
+    }
+
 }

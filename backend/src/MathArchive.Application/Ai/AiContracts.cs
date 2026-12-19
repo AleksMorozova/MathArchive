@@ -20,7 +20,13 @@ public interface IOpenAiMaterialClient
 public sealed record AiUsageSummary(int RequestsForPeriod, int Succeeded, int Failed,
     long InputTokens, long OutputTokens, long TotalTokens, decimal? EstimatedCostUsd,
     decimal? AverageDurationMilliseconds, decimal? MonthlyWarningLimitUsd, int LimitUsagePercent,
-    bool LimitReached, bool IsBlocked);
+    bool LimitReached, bool IsBlocked)
+{
+    public AiUsageBreakdown? Breakdown { get; init; }
+}
+public sealed record AiUsageBucket(string Label, int Requests, decimal? EstimatedCostUsd);
+public sealed record AiUsageBreakdown(IReadOnlyList<AiUsageBucket> DaysUtc, IReadOnlyList<AiUsageBucket> Operations,
+    IReadOnlyList<AiUsageBucket> Models);
 public sealed record AiUsageItem(Guid Id, DateTimeOffset StartedAt, string Operation, string Model,
     AiRequestStatus Status, int? InputTokens, int? OutputTokens, int? TotalTokens,
     long DurationMilliseconds, decimal? EstimatedCostUsd);
@@ -31,6 +37,7 @@ public interface IAiUsageRepository
 {
     Task AddAsync(AiUsageRecord record, CancellationToken cancellationToken);
     Task<AiUsageSummaryData> GetSummaryAsync(AiUsageQuery query, CancellationToken cancellationToken);
+    Task<AiUsageBreakdown> GetBreakdownAsync(AiUsageQuery query, CancellationToken cancellationToken);
     Task<PagedResult<AiUsageItem>> GetHistoryAsync(AiUsageQuery query, CancellationToken cancellationToken);
     Task<AiCostRecalculationResult> RecalculateMissingCostsAsync(IOpenAiUsageCostCalculator calculator, CancellationToken cancellationToken);
 }

@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react';
+import { useBlocker } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Alert, Box, Button, Card, CardContent, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, LinearProgress, MenuItem, Stack, Switch, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from '@mui/material';
+import { Alert, Box, Button, Card, CardContent, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, LinearProgress, MenuItem, Stack, Switch, Tab, Tabs, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from '@mui/material';
 import { getAssistantDailyBudget, getAssistantSettings, getRagStatus, reindexRag, saveAssistantSettings, saveRagText, getRagText, extractRagVision, scheduleRagIndexing } from '../../api/aiApi';
 import { getApiErrorMessage } from '../../api/apiErrors';
 import { LoadingState } from '../../components/StateView';
+import { Metrics, money } from './AiDashboard';
 import type { AssistantSettings } from '../../types/assistant';
 
 const labels: Record<keyof AssistantSettings, string> = {
@@ -13,27 +15,75 @@ const labels: Record<keyof AssistantSettings, string> = {
   maxPromptLength: 'Максимум символів запитання', maxInputTokens: 'Максимум вхідних токенів', maxOutputTokens: 'Вихідних токенів за виклик', maxAgentCalls: 'Максимум викликів агентів', maxLlmCalls: 'Максимум викликів LLM', maxRetries: 'Максимум повторів', timeoutSeconds: 'Час запиту, секунд',
   maxRequestCostUsd: 'Бюджет запиту, USD', dailyBudgetUsd: 'Денний бюджет, USD', requestsPerIdentityPerMinute: 'Запитів з адреси/користувача за хвилину', globalRequestsPerMinute: 'Запитів сайту за хвилину', maxConcurrentRequests: 'Одночасних запитів', retentionDays: 'Зберігати запитання та відповіді, днів'
 };
-const money = (n: number) => `$${n.toFixed(6)}`;
+
 const toggleDescriptions: Partial<Record<keyof AssistantSettings, string>> = {
   enabled: 'Дозволяє учням користуватися AI-помічником на сайті. Вимкнення не змінює підготовлений індекс.',
-  ragEnabled: 'Дозволяє платну обробку матеріалів, OCR зображень, індексацію та пошук у матеріалах. Працює без публічного помічника.',
+  ragEnabled: 'Дозволяє індексацію, пошук і окремо підтверджене OCR. Працює без публічного помічника.',
+  tutorEnabled: 'Дозволяє пояснювати теми, розв’язувати задачі та перевіряти розв’язання.',
+  exerciseEnabled: 'Дозволяє створювати навчальні вправи за запитом.',
+  verifierEnabled: 'Перевіряє згенерований текст окремим викликом. Це потребує додаткового часу й токенів.',
+  generalKnowledgeFallback: 'Дозволяє загальне пояснення, якщо в архіві немає відповідного матеріалу.',
+  llmRouterEnabled: 'Використовує додатковий виклик моделі, коли намір не визначено правилами.',
 };
-export function AssistantAdminPage() {
+const groups: { label: string; keys: (keyof AssistantSettings)[]; help: string }[] = [
+  { label: 'Можливості', keys: ['enabled', 'ragEnabled', 'tutorEnabled', 'exerciseEnabled', 'verifierEnabled', 'generalKnowledgeFallback', 'llmRouterEnabled'], help: 'Щоб зупинити всі платні операції помічника та RAG, вимкни обидва перемикачі й збережи налаштування.' },
+  { label: 'Моделі', keys: ['tutorModel', 'exerciseModel', 'verifierModel', 'routerModel', 'embeddingModel', 'visionModel'], help: 'Порожні поля моделей генерації та OCR використовують OpenAI:Model. Для embeddings потрібна назва моделі. Після зміни моделі embeddings переіндексуй матеріали.' },
+  { label: 'Пошук та індекс', keys: ['topK', 'minimumRelevance', 'chunkCharacters', 'chunkOverlapCharacters', 'maxDocumentCharacters'], help: 'Більше фрагментів дає більше контексту. Вищий поріг відсіює слабші збіги. Після зміни розміру або перекриття фрагментів переіндексуй матеріали.' },
+  { label: 'Бюджет і токени', keys: ['dailyBudgetUsd', 'maxRequestCostUsd', 'maxPromptLength', 'maxInputTokens', 'maxOutputTokens'], help: 'Денний ліміт застосовується до резервів доби UTC. Більший контекст і довша відповідь можуть збільшити орієнтовну вартість.' },
+  { label: 'Виконання', keys: ['maxAgentCalls', 'maxLlmCalls', 'maxRetries', 'timeoutSeconds', 'requestsPerIdentityPerMinute', 'globalRequestsPerMinute', 'maxConcurrentRequests', 'retentionDays'], help: 'Ліміти керують навантаженням і тривалістю запитів. Строк зберігання стосується журналу запитань та відповідей.' },
+];
+const limits: Partial<Record<keyof AssistantSettings, [number, number]>> = {
+  topK: [1, 10], minimumRelevance: [0, 1], chunkCharacters: [1000, 4000], chunkOverlapCharacters: [0, 1999],
+  maxDocumentCharacters: [4000, 500000], maxPromptLength: [100, 8000], maxInputTokens: [1000, 100000], maxOutputTokens: [100, 4000],
+  maxAgentCalls: [1, 12], maxLlmCalls: [1, 10], maxRetries: [0, 2], timeoutSeconds: [5, 120],
+  maxRequestCostUsd: [0, 1], dailyBudgetUsd: [0, 100], requestsPerIdentityPerMinute: [1, 120],
+  globalRequestsPerMinute: [30, 600], maxConcurrentRequests: [1, 60], retentionDays: [1, 365],
+};
+const fractional = new Set<keyof AssistantSettings>(['minimumRelevance', 'maxRequestCostUsd', 'dailyBudgetUsd']);
+function fieldError(key: keyof AssistantSettings, draft: AssistantSettings) {
+  const value = draft[key];
+  const range = limits[key];
+  if (key === 'embeddingModel' && !draft.embeddingModel.trim()) return 'Вкажи модель embeddings.';
+  if (key === 'maxRequestCostUsd' && value === 0) return 'Бюджет запиту має бути більшим за нуль.';
+  if (key === 'chunkOverlapCharacters' && draft.chunkOverlapCharacters >= Math.floor(draft.chunkCharacters / 2)) return 'Менше половини довжини фрагмента.';
+  if (typeof value === 'number' && range && (!Number.isFinite(value) || value < range[0] || value > range[1] || (!fractional.has(key) && !Number.isInteger(value)))) return `Допустимо ${range[0]}–${range[1]}${fractional.has(key) ? '' : ', ціле число'}.`;
+  if (typeof value === 'string' && value.length > 100) return 'Максимум 100 символів.';
+  return undefined;
+}
+function UnsavedSettingsGuard({ dirty }: { dirty: boolean }) {
+  const blocker = useBlocker(dirty);
+  return <Dialog open={blocker.state === 'blocked'} onClose={() => blocker.reset?.()} aria-labelledby="ai-unsaved-title">
+    <DialogTitle id="ai-unsaved-title">Залишити незбережені налаштування?</DialogTitle>
+    <DialogActions><Button onClick={() => blocker.reset?.()}>Залишитися</Button><Button onClick={() => blocker.proceed?.()}>Вийти без збереження</Button></DialogActions>
+  </Dialog>;
+}
+
+export function AssistantAdminPage({ protectNavigation = false }: { protectNavigation?: boolean }) {
   const client = useQueryClient();
+  const [tab, setTab] = useState(0);
+  const [saved, setSaved] = useState<AssistantSettings | null>(null);
   const [draft, setDraft] = useState<AssistantSettings | null>(null);
   const [confirmation, setConfirmation] = useState(false);
   const [visionConfirmation, setVisionConfirmation] = useState<string | null>(null);
   const [material, setMaterial] = useState('');
   const [text, setText] = useState('');
   const settings = useQuery({ queryKey: ['assistant-admin', 'settings'], queryFn: ({ signal }) => getAssistantSettings(signal) });
-  useEffect(() => { if (settings.data && draft === null) setDraft(settings.data); }, [settings.data, draft]);
+  useEffect(() => { if (settings.data && draft === null) { setDraft(settings.data); setSaved(settings.data); } }, [settings.data, draft]);
   const daily = useQuery({ queryKey: ['assistant-admin', 'daily'], queryFn: ({ signal }) => getAssistantDailyBudget(signal), refetchInterval: 30000 });
   const rag = useQuery({ queryKey: ['assistant-admin', 'rag'], queryFn: ({ signal }) => getRagStatus(signal), refetchInterval: 3000 });
   const extraction = useQuery({ queryKey: ['assistant-admin', 'text', material], queryFn: ({ signal }) => getRagText(material, signal), enabled: !!material });
   const [hydratedMaterial, setHydratedMaterial] = useState('');
   useEffect(() => { if (extraction.data && hydratedMaterial !== material) { setText(extraction.data.text); setHydratedMaterial(material); } }, [extraction.data, hydratedMaterial, material]);
   const refresh = () => { void client.invalidateQueries({ queryKey: ['assistant-admin'] }); void client.invalidateQueries({ queryKey: ['assistant'] }); };
-  const save = useMutation({ mutationFn: saveAssistantSettings, onSuccess: refresh, retry: false });
+  const save = useMutation({ mutationFn: saveAssistantSettings, onSuccess: (_, value) => { setSaved(value); refresh(); }, retry: false });
+  const dirty = !!draft && !!saved && (Object.keys(labels) as (keyof AssistantSettings)[]).some(key => draft[key] !== saved[key]);
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ''; };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [dirty]);
+  const invalidGroup = draft ? groups.findIndex(group => group.keys.some(key => fieldError(key, draft))) : -1;
   const reindex = useMutation({ mutationFn: reindexRag, onSettled: refresh, retry: false });
   const vision = useMutation({ mutationFn: (id: string) => extractRagVision(id || undefined), onSettled: refresh, retry: false });
   const schedule = useMutation({ mutationFn: (id?: string) => scheduleRagIndexing(id), onSettled: refresh, retry: false });
@@ -41,32 +91,38 @@ export function AssistantAdminPage() {
   const approved = useMutation({ mutationFn: () => saveRagText(material, text), onSuccess: refresh, retry: false });
   return <Stack gap={3}>
     <Typography variant="h3">Керування AI-помічником</Typography>
+    {protectNavigation && <UnsavedSettingsGuard dirty={dirty} />}
     {[settings, daily, rag].filter(q => q.isError).map((q, i) => <Alert key={i} severity="error">{getApiErrorMessage(q.error)}</Alert>)}
     {settings.isLoading && <LoadingState />}
-    {daily.data && <Card><CardContent><Stack gap={1}><Typography variant="h6">Денний бюджет (UTC)</Typography><Typography>Бюджет: {money(daily.data.budgetUsd)} · Орієнтовно використано/зарезервовано: {money(daily.data.estimatedCommittedUsd)} · Залишок: {money(daily.data.remainingUsd)}</Typography><LinearProgress variant="determinate" value={daily.data.percentConsumed} />{daily.data.exhausted && <Alert severity="warning">Нові платні виклики заблоковані: денний бюджет вичерпано.</Alert>}<Typography variant="body2">Це оцінка застосунку, включно з незавершеними викликами, а не фактичний рахунок OpenAI.</Typography></Stack></CardContent></Card>}
-    {draft && <Card><CardContent><Stack component="form" gap={2} onSubmit={e => { e.preventDefault(); if (!save.isPending) save.mutate(draft); }}>
-      <Typography variant="h6">Налаштування</Typography><Typography variant="body2">Порожня модель використовує OpenAI:Model. Тарифи задаються на сервері. Зміна моделі embeddings або фрагментів потребує переіндексації.</Typography>
-      <Typography variant="body2">Щоб зупинити всі платні операції помічника та RAG, вимкни обидва перемикачі й збережи налаштування. Це не видаляє матеріали, текст або індекс.</Typography>
-      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, gap: 2 }}>
-        {(Object.keys(labels) as (keyof AssistantSettings)[]).map(key => typeof draft[key] === 'boolean'
-          ? <Stack key={key}><FormControlLabel label={labels[key]} control={<Switch checked={Boolean(draft[key])} disabled={save.isPending} slotProps={{ input: { 'aria-describedby': toggleDescriptions[key] ? `assistant-setting-${key}` : undefined } }} onChange={e => setDraft({ ...draft, [key]: e.target.checked })} />} />{toggleDescriptions[key] && <Typography id={`assistant-setting-${key}`} variant="body2" color="text.secondary">{toggleDescriptions[key]}</Typography>}</Stack>
-          : <TextField key={key} label={labels[key]} type={typeof draft[key] === 'number' ? 'number' : 'text'} value={draft[key]} disabled={save.isPending} inputProps={{ step: 'any' }} onChange={e => setDraft({ ...draft, [key]: typeof draft[key] === 'number' ? Number(e.target.value) : e.target.value })} />)}
-      </Box>
+    {daily.data && <Card><CardContent><Stack gap={1}><Typography variant="h6">Денний бюджет (UTC)</Typography><Metrics items={[[ 'Бюджет', money(daily.data.budgetUsd)], ['Оцінка використання та резервів', money(daily.data.estimatedCommittedUsd)], ['Залишок', money(daily.data.remainingUsd)], ['Використано', `${daily.data.percentConsumed} %`]]} /><LinearProgress aria-label="Використання денного бюджету" color={daily.data.percentConsumed >= 80 ? 'warning' : 'primary'} variant="determinate" value={daily.data.percentConsumed} /><Typography variant="body2">Новий бюджетний період починається о 00:00 UTC.</Typography>{daily.data.exhausted && <Alert severity="warning">Нові платні виклики заблоковані: денний бюджет вичерпано.</Alert>}<Typography variant="body2">Це оцінка застосунку, включно з незавершеними викликами, а не фактичний рахунок OpenAI.</Typography></Stack></CardContent></Card>}
+    {draft && <Card><CardContent><Stack component="form" gap={2} onSubmit={e => { e.preventDefault(); if (invalidGroup >= 0) setTab(invalidGroup); else if (dirty && !save.isPending) save.mutate(draft); }}>
+      <Typography variant="h6" component="h2">Налаштування</Typography>
       {save.isError && <Alert severity="error">{getApiErrorMessage(save.error)}</Alert>}{save.isSuccess && <Alert severity="success">Налаштування збережено.</Alert>}
-      <Button type="submit" variant="contained" disabled={save.isPending}>{save.isPending ? 'Зберігаємо…' : 'Зберегти налаштування'}</Button>
+      {invalidGroup >= 0 && <Alert severity="warning">Перевір розділ «{groups[invalidGroup].label}».</Alert>}
+      <Stack direction={{ xs: 'column', sm: 'row' }} alignItems={{ sm: 'center' }} gap={1.5}>{dirty && <Typography role="status" color="warning.main">Є незбережені зміни.</Typography>}
+      <Button type="submit" variant="contained" disabled={save.isPending || !dirty}>{save.isPending ? 'Зберігаємо…' : 'Зберегти налаштування'}</Button></Stack>
+      <Tabs value={tab} onChange={(_, value) => setTab(value)} variant="scrollable" scrollButtons="auto" aria-label="Розділи налаштувань AI">
+        {groups.map((group, index) => <Tab key={group.label} id={`ai-settings-tab-${index}`} aria-controls="ai-settings-panel" label={group.label} />)}
+      </Tabs>
+      <Typography variant="body2">{groups[tab].help}</Typography>
+      <Box role="tabpanel" id="ai-settings-panel" aria-labelledby={`ai-settings-tab-${tab}`} sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0,1fr)', md: 'repeat(2,minmax(0,1fr))' }, gap: 2 }}>
+        {groups[tab].keys.map(key => typeof draft[key] === 'boolean'
+          ? <Stack key={key}><FormControlLabel label={labels[key]} control={<Switch checked={Boolean(draft[key])} disabled={save.isPending} slotProps={{ input: { 'aria-describedby': toggleDescriptions[key] ? `assistant-setting-${key}` : undefined } }} onChange={e => setDraft({ ...draft, [key]: e.target.checked })} />} />{toggleDescriptions[key] && <Typography id={`assistant-setting-${key}`} variant="body2" color="text.secondary">{toggleDescriptions[key]}</Typography>}</Stack>
+          : <TextField key={key} label={labels[key]} type={typeof draft[key] === 'number' ? 'number' : 'text'} value={Number.isNaN(draft[key]) ? '' : draft[key]} disabled={save.isPending} error={!!fieldError(key, draft)} helperText={fieldError(key, draft) ?? (limits[key] ? `Діапазон ${limits[key]?.join('–')}` : 'До 100 символів.')} inputProps={{ step: fractional.has(key) ? 'any' : 1 }} onChange={e => setDraft({ ...draft, [key]: typeof draft[key] === 'number' ? (e.target.value === '' ? Number.NaN : Number(e.target.value)) : e.target.value })} />)}
+      </Box>
     </Stack></CardContent></Card>}
     <Stack direction="row" alignItems="center" gap={2}><Typography variant="h5">Індекс RAG</Typography><Button onClick={refresh}>Оновити</Button></Stack>
-    <Typography variant="body2">Нові та змінені матеріали індексуються автоматично, коли RAG увімкнений. Зображення використовують платне OCR. Публічного помічника можна залишити вимкненим. Вимкнення RAG зупиняє індексацію.</Typography>
+    <Typography variant="body2">Нові та змінені матеріали індексуються автоматично, коли RAG увімкнений. Нове OCR для зображень запускається окремою платною дією. Публічного помічника можна залишити вимкненим. Вимкнення RAG зупиняє індексацію.</Typography>
     <Button disabled={processing || approved.isPending || !draft?.ragEnabled} onClick={() => schedule.mutate(undefined)}>Індексувати відсутні / повторити невдалі</Button>
     {schedule.isSuccess && <Alert severity="info">Матеріали очікують індексації. Обробка послідовна та обмежена денним бюджетом.</Alert>}
     {schedule.isError && <Alert severity="error">{getApiErrorMessage(schedule.error)}</Alert>}
     {rag.data && <Stack gap={2}>
-      <Typography>Індексуються зараз: {rag.data.materials.filter(r => r.status === 'Indexing').length}</Typography>
+      <Typography>Відкладено: {rag.data.materials.filter(r => r.status === 'Pending' && (r.extractionError === 'DailyBudget' || r.extractionError === 'Disabled')).length}</Typography><Typography>Індексуються зараз: {rag.data.materials.filter(r => r.status === 'Indexing').length}</Typography>
       <Typography>Усього: {rag.data.totalMaterials} · Індексованих: {rag.data.indexedMaterials} · Фрагментів: {rag.data.totalChunks} · Потребують тексту: {rag.data.needsTextMaterials} · На перевірку: {rag.data.needsReviewMaterials} · Очікують: {rag.data.pendingMaterials} · Помилок: {rag.data.failedMaterials}</Typography>
       <Typography>Остання індексація: {rag.data.lastIndexingTime ? new Date(rag.data.lastIndexingTime).toLocaleString('uk-UA') : '—'} · Остання повна переіндексація: {rag.data.lastFullReindex ? new Date(rag.data.lastFullReindex).toLocaleString('uk-UA') : '—'}</Typography>
       <Typography>Embeddings: {rag.data.embedding?.calls ?? 0} викликів · {rag.data.embedding?.tokens ?? 0} токенів · {money(rag.data.embedding?.costUsd ?? 0)}</Typography>
       <Box sx={{ overflowX: 'auto' }}><Table><TableHead><TableRow>{['Файл', 'Усього', 'Нативний текст', 'Індексовані', 'Потрібен текст', 'На перевірку', 'Помилки', 'Очікують'].map(x => <TableCell key={x}>{x}</TableCell>)}</TableRow></TableHead><TableBody>{rag.data.distribution.map(row => <TableRow key={row.fileType}><TableCell>{row.fileType || 'Без розширення'}</TableCell>{[row.total, row.nativeExtracted, row.indexed, row.needsText, row.needsReview, row.failed, row.pending].map((n, i) => <TableCell key={i}>{n}</TableCell>)}</TableRow>)}</TableBody></Table></Box>
-      <Button disabled={processing || approved.isPending || !draft?.ragEnabled} onClick={() => setConfirmation(true)}>{reindex.isPending ? 'Індексуємо…' : 'Переіндексувати RAG'}</Button>
+      <Button disabled={processing || approved.isPending || !draft?.ragEnabled} onClick={() => setConfirmation(true)}>{reindex.isPending ? 'Індексуємо…' : 'Переіндексувати RAG без OCR'}</Button>
       <Typography>Кандидатів для платного OCR: {rag.data.visionCandidates}. Фактична придатність перевіряється перед викликом. PDF: до 5 сторінок; файли: до 10 МБ; Office: до 5 вбудованих зображень. Великі або непідтримувані джерела потребують ручного тексту.</Typography>
       <Button disabled={processing || approved.isPending || !rag.data.visionCandidates || !draft?.ragEnabled} onClick={() => setVisionConfirmation('')}>{vision.isPending ? 'Розпізнаємо…' : 'Розпізнати матеріали, що потребують тексту'}</Button>
       {processing && <><LinearProgress /><Typography>Результати оновлюються під час обробки. Повторний запуск використовує збережений текст та embeddings.</Typography></>}
@@ -87,7 +143,7 @@ export function AssistantAdminPage() {
     {vision.isError && <Alert severity="error">{getApiErrorMessage(vision.error)}</Alert>}
     <Dialog open={visionConfirmation !== null} onClose={() => setVisionConfirmation(null)}><DialogTitle>Запустити платне розпізнавання?</DialogTitle><DialogContent>Матеріалів-кандидатів: {visionConfirmation ? 1 : rag.data?.visionCandidates ?? 0}. Модель: {draft?.visionModel || 'OpenAI:Model'}. Максимальний бюджет на матеріал: {money(draft?.maxRequestCostUsd ?? 0)}. Денний залишок: {money(daily.data?.remainingUsd ?? 0)}. Нативний текст має пріоритет. Збережений OCR не повторюється. Придатний текст індексується автоматично; учитель може перевірити й виправити його.</DialogContent><DialogActions><Button onClick={() => setVisionConfirmation(null)}>Скасувати</Button><Button onClick={() => { const id = visionConfirmation!; setVisionConfirmation(null); vision.mutate(id); }}>Підтвердити платне OCR</Button></DialogActions></Dialog>
     {reindex.isError && <Alert severity="error">{getApiErrorMessage(reindex.error)}</Alert>}{approved.isError && <Alert severity="error">{getApiErrorMessage(approved.error)}</Alert>}
-    <Dialog open={confirmation} onClose={() => setConfirmation(false)}><DialogTitle>Переіндексувати матеріали?</DialogTitle><DialogContent>Операція може витратити бюджет OCR та embeddings. Незмінені джерела й фрагменти використовують збережений текст та embeddings.</DialogContent><DialogActions><Button onClick={() => setConfirmation(false)}>Скасувати</Button><Button onClick={() => { setConfirmation(false); reindex.mutate(); }}>Підтвердити</Button></DialogActions></Dialog>
+    <Dialog open={confirmation} onClose={() => setConfirmation(false)}><DialogTitle>Переіндексувати матеріали?</DialogTitle><DialogContent>Операція може витратити бюджет embeddings. Використовуються нативний та збережений текст. Для нового OCR скористайтеся окремою дією розпізнавання.</DialogContent><DialogActions><Button onClick={() => setConfirmation(false)}>Скасувати</Button><Button onClick={() => { setConfirmation(false); reindex.mutate(); }}>Підтвердити</Button></DialogActions></Dialog>
 
   </Stack>;
 }

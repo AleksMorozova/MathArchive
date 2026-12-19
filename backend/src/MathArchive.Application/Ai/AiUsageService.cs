@@ -21,7 +21,10 @@ public sealed class AiUsageService(IAiUsageRepository repository, IClock clock, 
         return new AiUsageSummary(data.Requests, data.Succeeded, data.Failed,
             data.InputTokens, data.OutputTokens, data.TotalTokens, data.EstimatedCostUsd,
             data.AverageDurationMilliseconds, limit > 0 ? limit : null, percent, reached,
-            reached && options.Value.BlockRequestsWhenLimitReached);
+            reached && options.Value.BlockRequestsWhenLimitReached)
+        {
+            Breakdown = await repository.GetBreakdownAsync(normalizedQuery, cancellationToken)
+        };
     }
 
     public Task<PagedResult<AiUsageItem>> GetHistoryAsync(AiUsageQuery query, CancellationToken cancellationToken) =>

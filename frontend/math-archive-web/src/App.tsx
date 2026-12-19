@@ -88,7 +88,7 @@ const router = createBrowserRouter([
       { path: 'nora', element: <AdminNoraPage /> },
       { path: 'analytics', element: <AnalyticsPage /> },
       { path: 'ai-usage', element: <AiUsagePage /> },
-      { path: 'assistant', element: <AssistantAdminPage /> },
+      { path: 'assistant', element: <AssistantAdminPage protectNavigation /> },
       { path: 'assistant/statistics', element: <AssistantStatisticsPage /> }
     ]
   }

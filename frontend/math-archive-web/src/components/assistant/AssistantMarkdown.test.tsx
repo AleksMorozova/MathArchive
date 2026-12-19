@@ -55,3 +55,10 @@ x = \frac{-b \pm \sqrt{D}}{2a}
     expect(screen.getByRole('link', { name: 'Джерело' })).toHaveAttribute('rel', 'noopener noreferrer');
   });
 });
+
+it('renders table headers and math in the same safe markdown pipeline', () => {
+  const { container } = render(<AssistantMarkdown text={'| Вираз | Значення |\n| --- | --- |\n| $x+2$ | 5 |'} />);
+  expect(screen.getByRole('table')).toBeInTheDocument();
+  expect(screen.getByRole('columnheader', { name: 'Вираз' })).toBeInTheDocument();
+  expect(container.querySelector('td .katex')).toBeInTheDocument();
+});
