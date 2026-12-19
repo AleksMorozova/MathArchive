@@ -76,6 +76,7 @@ const router = createBrowserRouter([
       { path: 'documents/new', element: <DocumentFormPage mode="create" /> },
       { path: 'documents/ai', element: <AiMaterialFormPage /> },
       { path: 'image-transform', element: <ImagePosterPage /> },
+      { path: 'documents/:id', element: <DocumentDetailsPage admin /> },
       { path: 'documents/:id/edit', element: <DocumentFormPage mode="edit" /> },
       { path: 'students', element: <AdminStudentsPage /> },
       { path: 'students/:studentId', element: <AdminStudentPage /> },

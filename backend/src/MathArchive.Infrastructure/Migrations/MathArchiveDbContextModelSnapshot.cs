@@ -444,6 +444,16 @@ namespace MathArchive.Infrastructure.Migrations
                         .HasColumnName("trainer_grades")
                         .HasDefaultValueSql("ARRAY[]::integer[]");
 
+                    b.Property<bool>("IsActive")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(true)
+                        .HasColumnName("is_active");
+
+                    b.Property<DateTimeOffset?>("DeactivatedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("deactivated_at_utc");
+
                     b.Property<bool>("TrainerPublished")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("boolean")

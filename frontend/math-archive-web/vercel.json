@@ -3,6 +3,10 @@
   "cleanUrls": true,
   "rewrites": [
     {
+      "source": "/sitemap.xml",
+      "destination": "https://matharchive.onrender.com/api/documents/sitemap"
+    },
+    {
       "source": "/materials/:id",
       "destination": "/"
     },

@@ -6,6 +6,10 @@ using MathArchive.Application.Common;
 using MathArchive.Application.Documents;
 using MathArchive.Application.Files;
 using MathArchive.Domain.Documents;
+using MathArchive.Infrastructure.Persistence;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.Mvc;
@@ -39,6 +43,147 @@ public sealed class DocumentApiIntegrationTests(ApiIntegrationFixture fixture) :
         Assert.Equal("material.pdf", persisted.OriginalFileName);
         Assert.True(File.Exists(Path.Combine(fixture.StorageRoot, persisted.StoredFileName)));
     }
+
+    [Fact]
+    public async Task Activation_preserves_file_and_history_and_gates_every_public_document_read()
+    {
+        using var admin = await fixture.CreateAuthorizedClientAsync();
+        using var publicClient = fixture.CreateClient();
+        using var student = fixture.CreateForbiddenClient();
+        using var upload = CreateDocumentForm(title: "Lifecycle example", grade: 7, topic: "Окрема тема", fileBytes: [1, 2, 3, 4]);
+        var created = await ReadJsonAsync<DocumentDto>(await admin.PostAsync("/api/admin/documents", upload));
+        Assert.True(created.IsActive);
+        var path = $"/api/documents/{created.Id}";
+        var adminPath = $"/api/admin/documents/{created.Id}";
+        var activation = adminPath + "/activation";
+        using var beforeDownload = await publicClient.GetAsync(path + "/download");
+        beforeDownload.EnsureSuccessStatusCode();
+        Assert.True(beforeDownload.Headers.CacheControl!.NoStore);
+        var before = (await fixture.FindDocumentAsync(created.Id))!;
+
+        Assert.Equal(HttpStatusCode.Unauthorized, (await publicClient.PatchAsJsonAsync(activation, new { isActive = false })).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await student.PatchAsJsonAsync(activation, new { isActive = false })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await admin.PatchAsJsonAsync(activation, new { })).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await admin.PatchAsJsonAsync(activation, new { isActive = false })).StatusCode);
+        var hidden = (await fixture.FindDocumentAsync(created.Id))!;
+        Assert.False(hidden.IsActive);
+        using var duplicate = CreateDocumentForm(title: "Reviewed duplicate", fileBytes: [1, 2, 3, 4]);
+        duplicate.Add(new StringContent(hidden.ContentHash!), "ExpectedContentHash");
+        Assert.Equal(HttpStatusCode.Conflict, (await admin.PostAsync("/api/admin/documents", duplicate)).StatusCode);
+        Assert.Single(Directory.EnumerateFiles(fixture.StorageRoot));
+        Assert.NotNull(hidden.DeactivatedAtUtc);
+        var repeats = await Task.WhenAll(admin.PatchAsJsonAsync(activation, new { isActive = false }),
+            admin.PatchAsJsonAsync(activation, new { isActive = false }));
+        Assert.All(repeats, response => Assert.Equal(HttpStatusCode.NoContent, response.StatusCode));
+        Assert.Equal(hidden.DeactivatedAtUtc, (await fixture.FindDocumentAsync(created.Id))!.DeactivatedAtUtc);
+
+        foreach (var suffix in new[] { "", "/preview", "/download", "/trainer" })
+        {
+            Assert.Equal(HttpStatusCode.NotFound, (await publicClient.GetAsync(path + suffix)).StatusCode);
+            Assert.Equal(HttpStatusCode.NotFound, (await admin.GetAsync(path + suffix)).StatusCode);
+        }
+        using var secondUpload = CreateDocumentForm(title: "Lifecycle visible", grade: 7);
+        var visible = await ReadJsonAsync<DocumentDto>(await admin.PostAsync("/api/admin/documents", secondUpload));
+        const string filters = "search=Lifecycle&grade=7&pageSize=1";
+        var list = await ReadJsonAsync<PagedResult<DocumentDto>>(await publicClient.GetAsync("/api/documents?" + filters));
+        Assert.Equal(1, list.TotalCount);
+        Assert.Equal(1, list.TotalPages);
+        Assert.Equal(visible.Id, Assert.Single(list.Items).Id);
+        Assert.DoesNotContain("Окрема тема", await publicClient.GetFromJsonAsync<string[]>("/api/documents/topics") ?? []);
+        Assert.DoesNotContain(created.Id.ToString(), await publicClient.GetStringAsync("/api/documents/sitemap"));
+
+        var adminList = await ReadJsonAsync<PagedResult<DocumentDto>>(await admin.GetAsync("/api/admin/documents?" + filters + "&isActive=false"));
+        Assert.Equal(created.Id, Assert.Single(adminList.Items).Id);
+        var counts = await ReadJsonAsync<DocumentActivationCounts>(await admin.GetAsync("/api/admin/documents/activation-counts"));
+        Assert.Equal(new DocumentActivationCounts(2, 1, 1), counts);
+        Assert.Contains("Окрема тема", await admin.GetFromJsonAsync<string[]>("/api/admin/documents/topics") ?? []);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await publicClient.GetAsync(adminPath + "/preview")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await student.GetAsync(adminPath + "/download")).StatusCode);
+        Assert.Equal(await beforeDownload.Content.ReadAsByteArrayAsync(), await admin.GetByteArrayAsync(adminPath + "/preview"));
+        Assert.Equal(HttpStatusCode.OK, (await admin.GetAsync(adminPath + "/download")).StatusCode);
+
+        using var edit = CreateDocumentForm(title: "Edited while hidden", grade: 7, includeFile: false);
+        edit.Add(new StringContent("true"), "isActive");
+        var edited = await ReadJsonAsync<DocumentDto>(await admin.PutAsync(adminPath, edit));
+        Assert.False(edited.IsActive);
+        for (var i = 0; i < 2; i++)
+            Assert.Equal(HttpStatusCode.NoContent, (await admin.PatchAsJsonAsync(activation, new { isActive = true })).StatusCode);
+        var restored = (await fixture.FindDocumentAsync(created.Id))!;
+        Assert.True(restored.IsActive);
+        Assert.Null(restored.DeactivatedAtUtc);
+        Assert.Equal(before.StoredFileName, restored.StoredFileName);
+        Assert.Equal(before.ContentHash, restored.ContentHash);
+        Assert.Equal(before.CreatedAt, restored.CreatedAt);
+        Assert.Equal(before.DownloadCount + 1, restored.DownloadCount);
+        Assert.Equal(created.Id, (await ReadJsonAsync<DocumentDto>(await publicClient.GetAsync(path))).Id);
+        Assert.Contains(created.Id.ToString(), await publicClient.GetStringAsync("/api/documents/sitemap"));
+        Assert.True(File.Exists(Path.Combine(fixture.StorageRoot, restored.StoredFileName)));
+
+        Assert.Equal(HttpStatusCode.NoContent, (await admin.PatchAsJsonAsync(activation, new { isActive = false })).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await admin.DeleteAsync(adminPath)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await admin.PatchAsJsonAsync(activation, new { isActive = true })).StatusCode);
+        Assert.False(File.Exists(Path.Combine(fixture.StorageRoot, restored.StoredFileName)));
+    }
+
+    [Fact]
+    public async Task Migration_activates_existing_rows_without_changing_metadata()
+    {
+        using var admin = await fixture.CreateAuthorizedClientAsync();
+        using var upload = CreateDocumentForm();
+        var created = await ReadJsonAsync<DocumentDto>(await admin.PostAsync("/api/admin/documents", upload));
+        await using var db = Context();
+        var migrator = db.GetService<IMigrator>();
+        try { await migrator.MigrateAsync("20261209130000_AddNoraBehaviorSettings"); }
+        finally { await migrator.MigrateAsync(); }
+
+        var migrated = await db.Documents.AsNoTracking().SingleAsync(x => x.Id == created.Id);
+        Assert.True(migrated.IsActive);
+        Assert.Null(migrated.DeactivatedAtUtc);
+        Assert.Equal(created.Title, migrated.Title);
+        Assert.True(File.Exists(Path.Combine(fixture.StorageRoot, migrated.StoredFileName)));
+    }
+
+    [Fact]
+    public async Task Activation_serializes_with_concurrent_edit_delete_and_cancellation()
+    {
+        using var admin = await fixture.CreateAuthorizedClientAsync();
+        using var upload = CreateDocumentForm();
+        var document = await ReadJsonAsync<DocumentDto>(await admin.PostAsync("/api/admin/documents", upload));
+        var path = $"/api/admin/documents/{document.Id}";
+        using var edit = CreateDocumentForm(title: "Concurrent edit", includeFile: false);
+        var results = await Task.WhenAll(admin.PutAsync(path, edit),
+            admin.PatchAsJsonAsync(path + "/activation", new { isActive = false }));
+        Assert.Equal(HttpStatusCode.OK, results[0].StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, results[1].StatusCode);
+
+        await using var lockDb = Context();
+        await using (var transaction = await lockDb.Database.BeginTransactionAsync())
+        {
+            await lockDb.Database.ExecuteSqlInterpolatedAsync($"SELECT id FROM documents WHERE id = {document.Id} FOR UPDATE");
+            await using var writer = Context();
+            using var cancellation = new CancellationTokenSource(TimeSpan.FromMilliseconds(300));
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                new DocumentRepository(writer).SetActivationAsync(document.Id, true, DateTimeOffset.UtcNow, cancellation.Token));
+        }
+        var afterCancel = (await fixture.FindDocumentAsync(document.Id))!;
+        Assert.False(afterCancel.IsActive);
+        Assert.Equal("Concurrent edit", afterCancel.Title);
+
+        var toggles = await Task.WhenAll(admin.PatchAsJsonAsync(path + "/activation", new { isActive = true }),
+            admin.PatchAsJsonAsync(path + "/activation", new { isActive = false }));
+        Assert.All(toggles, response => Assert.Equal(HttpStatusCode.NoContent, response.StatusCode));
+        var afterToggle = (await fixture.FindDocumentAsync(document.Id))!;
+        Assert.Equal(afterToggle.IsActive, afterToggle.DeactivatedAtUtc is null);
+        var deleteRace = await Task.WhenAll(admin.DeleteAsync(path),
+            admin.PatchAsJsonAsync(path + "/activation", new { isActive = true }));
+        Assert.Equal(HttpStatusCode.NoContent, deleteRace[0].StatusCode);
+        Assert.Contains(deleteRace[1].StatusCode, new[] { HttpStatusCode.NoContent, HttpStatusCode.NotFound });
+        Assert.Null(await fixture.FindDocumentAsync(document.Id));
+        Assert.False(File.Exists(Path.Combine(fixture.StorageRoot, afterCancel.StoredFileName)));
+    }
+
+    private MathArchiveDbContext Context() =>
+        new(new DbContextOptionsBuilder<MathArchiveDbContext>().UseNpgsql(fixture.ConnectionString).Options);
 
     [Fact]
     public async Task DocumentOrder_NormalizesSelectedClassAndPublicListPlacesUnorderedDocumentsLast()

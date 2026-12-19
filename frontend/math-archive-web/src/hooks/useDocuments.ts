@@ -20,17 +20,18 @@ export function useInfiniteDocuments(filters: DocumentFilters) {
   });
 }
 
-export function useDocument(id: string) {
+export function useDocument(id: string, admin = false) {
   return useQuery({
-    queryKey: queryKeys.document(id),
-    queryFn: () => getDocument(id),
+    queryKey: admin ? queryKeys.adminDocument(id) : queryKeys.document(id),
+    queryFn: () => admin ? getDocument(id, true) : getDocument(id),
+    refetchOnMount: 'always',
     enabled: Boolean(id)
   });
 }
 
-export function useTopics() {
+export function useTopics(admin = false) {
   return useQuery({
-    queryKey: queryKeys.topics,
-    queryFn: getTopics
+    queryKey: admin ? queryKeys.adminTopics : queryKeys.topics,
+    queryFn: () => admin ? getTopics(true) : getTopics()
   });
 }

@@ -114,7 +114,7 @@ builder.Services.AddCors(options =>
             policy.WithOrigins(allowedOrigins.ToArray());
         }
 
-        policy.WithMethods("GET", "POST", "PUT", "DELETE", "OPTIONS")
+        policy.WithMethods("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
             .WithHeaders(HeaderNames.Authorization, HeaderNames.ContentType, "X-Attempt-Token", "X-Student-Request").AllowCredentials()
             .WithExposedHeaders(localReplicas ? ["Content-Disposition", "X-Instance-Id"] : ["Content-Disposition"]);
     });

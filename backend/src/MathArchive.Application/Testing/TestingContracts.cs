@@ -38,6 +38,7 @@ public interface ITestingRepository
     Task<StudentTest?> FindTestAsync(Guid id, CancellationToken ct);
     Task SaveTestAsync(StudentTest test, CancellationToken ct);
     Task<bool> DocumentExistsAsync(Guid id, CancellationToken ct);
+    Task<bool> PublicDocumentExistsAsync(Guid id, CancellationToken ct);
     Task<bool> ImagesExistAsync(IReadOnlyCollection<Guid> ids, CancellationToken ct) => Task.FromResult(ids.Count == 0);
     Task<TestAttempt> CreateAttemptAsync(TestAttempt attempt, bool allowRepeats, CancellationToken ct);
     Task DeleteTestAsync(Guid id, DateTimeOffset now, CancellationToken ct);

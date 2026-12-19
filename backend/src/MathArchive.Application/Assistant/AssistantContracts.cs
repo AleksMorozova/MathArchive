@@ -98,6 +98,7 @@ public interface IRagVisionProvider
 }
 public interface IRagSearchService
 {
+    Task<Guid[]> GetVisibleMaterialIdsAsync(Guid[] ids, CancellationToken ct);
     Task<IReadOnlyList<RetrievedChunk>> SearchAsync(float[] vector, string model, AssistantQuery query, int topK, double minimumRelevance, CancellationToken ct);
 }
 public enum RagExtractionMode { NativeOnly, AllowVision }

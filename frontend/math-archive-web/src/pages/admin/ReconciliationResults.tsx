@@ -71,7 +71,7 @@ export function ReconciliationResults({ results, inventory, grades, reverseAvail
   async function download(material: Material) {
     setDownloading(material.id);
     setDownloadError('');
-    try { await downloadDocument(material.id); }
+    try { await downloadDocument(material.id, true); }
     catch (error) { setDownloadError(getApiErrorMessage(error, 'Не вдалося завантажити файл сайту.')); }
     finally { setDownloading(undefined); }
   }
@@ -88,9 +88,9 @@ export function ReconciliationResults({ results, inventory, grades, reverseAvail
     const canReplace = row.status === 'updated' && row.grade !== 'unknown' && isInGrade(material, row.grade)
       && row.sameName.some(candidate => candidate.id === material.id) && row.local;
     return <Stack key={material.id} gap={0.5}>
-      <Typography variant="body2">{material.title} · {materialGrades(material)}</Typography>
+      <Typography variant="body2">{material.title} · {materialGrades(material)}{material.isActive === false && ' · Прихований матеріал'}</Typography>
       <Stack direction="row" flexWrap="wrap">
-        <Button size="small" component={Link} to={'/materials/' + material.id} target="_blank" rel="noopener">Відкрити</Button>
+        <Button size="small" component={Link} to={'/admin/documents/' + material.id} target="_blank" rel="noopener">Відкрити</Button>
         <Button size="small" disabled={!!downloading} onClick={() => void download(material)}>Файл із сайту</Button>
         <Button size="small" onClick={() => setEditing({ material })}>Редагувати</Button>
         {canReplace && <Button size="small" onClick={() => setEditing({ material, file: row.local?.file, hash: row.hash })}>Замінити файл</Button>}

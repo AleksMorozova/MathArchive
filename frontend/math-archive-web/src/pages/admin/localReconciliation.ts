@@ -7,7 +7,7 @@ export type Scope = 'all' | 'single' | 'partial';
 export type Status = 'matched' | 'missing' | 'updated' | 'otherGrade' | 'review' | 'unknown' | 'error' | 'websiteOnly';
 export type Material = {
   id: string; title: string; fileName: string; size: number; grade: Grade;
-  trainerGrades: number[]; hash: string | null; updatedAt: string; createdAt: string; topic: string;
+  trainerGrades: number[]; hash: string | null; updatedAt: string; createdAt: string; topic: string; isActive?: boolean;
 };
 export type Comparison = {
   id: string; status: Status; identical: Material[]; sameName: Material[]; incomplete: boolean;

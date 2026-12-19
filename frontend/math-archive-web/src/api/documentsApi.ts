@@ -4,10 +4,15 @@ import { saveBlob } from '../utils/saveBlob';
 
 const generalGradeFilterValue = 'general';
 
+function documentsPath(admin = false) {
+  return admin ? '/api/admin/documents' : '/api/documents';
+}
+
 export async function getDocuments(filters: DocumentFilters, signal?: AbortSignal) {
-  const response = await httpClient.get<PagedResult<DocumentDto>>('/api/documents', {
+  const response = await httpClient.get<PagedResult<DocumentDto>>(documentsPath(filters.admin), {
     signal,
     params: {
+      isActive: filters.admin ? filters.isActive : undefined,
       search: filters.search || undefined,
       grade: filters.grade && filters.grade !== generalGradeFilterValue ? filters.grade : undefined,
       generalOnly: filters.grade === generalGradeFilterValue ? true : undefined,
@@ -23,26 +28,26 @@ export async function getDocuments(filters: DocumentFilters, signal?: AbortSigna
   return response.data;
 }
 
-export async function getTopics() {
-  const response = await httpClient.get<string[]>('/api/documents/topics');
+export async function getTopics(admin = false) {
+  const response = await httpClient.get<string[]>(`${documentsPath(admin)}/topics`);
   return response.data;
 }
 
-export async function getDocument(id: string) {
-  const response = await httpClient.get<DocumentDto>(`/api/documents/${id}`);
+export async function getDocument(id: string, admin = false) {
+  const response = await httpClient.get<DocumentDto>(`${documentsPath(admin)}/${id}`);
   return response.data;
 }
 
-export async function getDocumentFile(id: string, signal?: AbortSignal) {
-  const response = await httpClient.get<Blob>(`/api/documents/${id}/preview`, {
+export async function getDocumentFile(id: string, signal?: AbortSignal, admin = false) {
+  const response = await httpClient.get<Blob>(`${documentsPath(admin)}/${id}/preview`, {
     signal,
     responseType: 'blob'
   });
 
   return response.data;
 }
-export async function downloadDocument(id: string) {
-  const response = await httpClient.get<Blob>(`/api/documents/${id}/download`, {
+export async function downloadDocument(id: string, admin = false) {
+  const response = await httpClient.get<Blob>(`${documentsPath(admin)}/${id}/download`, {
     responseType: 'blob'
   });
 
@@ -71,6 +76,14 @@ export async function updateDocument(id: string, formData: FormData, onUploadPro
     }
   });
   return response.data;
+}
+
+export async function setDocumentActivation(id: string, isActive: boolean) {
+  await httpClient.patch(`/api/admin/documents/${id}/activation`, { isActive });
+}
+
+export async function getDocumentActivationCounts() {
+  return (await httpClient.get<{ total: number; active: number; hidden: number }>('/api/admin/documents/activation-counts')).data;
 }
 
 export async function deleteDocument(id: string) {

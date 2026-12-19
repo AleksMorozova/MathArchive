@@ -32,7 +32,7 @@ export function DocumentFormPage({ mode, reconciliation }: DocumentFormPageProps
   const hydratedDocument = useRef<{ id: string; updatedAt: string } | null>(null);
   const uploadId = useRef<string | null>(null);
   const submitting = useRef(false);
-  const documentQuery = useDocument(id ?? '');
+  const documentQuery = useDocument(id ?? '', true);
   const existing = mode === 'edit' ? documentQuery.data : undefined;
 
   const limits = useQuery({ queryKey: ['trainer-limits'], queryFn: getTrainerLimits });

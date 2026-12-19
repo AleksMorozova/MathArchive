@@ -1,4 +1,6 @@
 using MathArchive.Api.Contracts.Documents;
+using MathArchive.Application.Common;
+using System.ComponentModel.DataAnnotations;
 using MathArchive.Application.Documents;
 using MathArchive.Application.Files;
 using MathArchive.Domain.Documents;
@@ -10,8 +12,55 @@ namespace MathArchive.Api.Controllers;
 [ApiController]
 [Authorize(Policy = "AdminOnly")]
 [Route("api/admin/documents")]
+[ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 public sealed class AdminDocumentsController(DocumentService documentService, ICreateDiagnostics? diagnostics = null) : ControllerBase
 {
+    [HttpGet]
+    public Task<PagedResult<DocumentDto>> Search([FromQuery] DocumentQueryParameters parameters, CancellationToken ct) =>
+        documentService.SearchAsync(parameters with { IncludeNonPublic = true }, ct);
+
+    [HttpGet("topics")]
+    public Task<IReadOnlyList<string>> GetTopics(CancellationToken ct) => documentService.GetTopicsAsync(ct, admin: true);
+
+    [HttpGet("activation-counts")]
+    public Task<DocumentActivationCounts> GetActivationCounts(CancellationToken ct) =>
+        documentService.GetActivationCountsAsync(ct);
+
+    [HttpGet("{id:guid}")]
+    public async Task<ActionResult<DocumentDto>> GetDocument(Guid id, CancellationToken ct)
+    {
+        var document = await documentService.GetByIdAsync(id, ct, includeNonPublic: true);
+        return document is null ? MaterialNotFound() : Ok(document);
+    }
+
+    [HttpGet("{id:guid}/preview")]
+    public async Task<IActionResult> Preview(Guid id, CancellationToken ct)
+    {
+        var preview = await documentService.PreparePreviewAsync(id, ct, includeNonPublic: true);
+        if (preview is null) return MaterialNotFound();
+        Response.Headers.ContentSecurityPolicy = "sandbox; default-src 'none'";
+        Response.Headers.XContentTypeOptions = "nosniff";
+        return File(preview.Stream, preview.ContentType);
+    }
+
+    [HttpGet("{id:guid}/download")]
+    public async Task<IActionResult> Download(Guid id, CancellationToken ct)
+    {
+        var download = await documentService.PrepareDownloadAsync(id, ct, includeNonPublic: true);
+        if (download is null) return MaterialNotFound();
+        Response.Headers.ContentSecurityPolicy = "sandbox; default-src 'none'";
+        Response.Headers.XContentTypeOptions = "nosniff";
+        var contentType = download.ContentType.StartsWith("text/html", StringComparison.OrdinalIgnoreCase)
+            ? "application/octet-stream" : download.ContentType;
+        return File(download.Stream, contentType, download.FileName);
+    }
+
+    [HttpPatch("{id:guid}/activation")]
+    public async Task<IActionResult> SetActivation(Guid id, ActivationRequest request, CancellationToken ct) =>
+        await documentService.SetActivationAsync(id, request.IsActive!.Value, ct) ? NoContent() : MaterialNotFound();
+
+    public sealed record ActivationRequest([Required] bool? IsActive);
+
     [HttpPost]
     [RequestSizeLimit(FileValidationRules.MaximumFileSize + 1024 * 1024)]
     public async Task<ActionResult<DocumentDto>> Create([FromForm] DocumentFormRequest request, CancellationToken cancellationToken)

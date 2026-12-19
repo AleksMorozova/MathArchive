@@ -13,7 +13,7 @@ namespace MathArchive.Application.Documents;
 public sealed record LocalFileReference(Guid Id, string Hash, string FileName, long Size,
     [property: JsonRequired] int? Grade, bool GradeUnknown = false);
 public sealed record ReconciliationMaterial(Guid Id, string Title, string FileName, long Size,
-    int? Grade, int[] TrainerGrades, string? Hash, DateTimeOffset UpdatedAt, DateTimeOffset CreatedAt, string Topic)
+    int? Grade, int[] TrainerGrades, string? Hash, DateTimeOffset UpdatedAt, DateTimeOffset CreatedAt, string Topic, bool IsActive = true)
 {
     public bool IsInGrade(int? grade) => Grade == grade || (grade.HasValue && TrainerGrades.Contains(grade.Value));
 }

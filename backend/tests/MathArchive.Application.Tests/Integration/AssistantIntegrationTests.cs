@@ -120,7 +120,7 @@ public sealed class AssistantIntegrationTests(ApiIntegrationFixture fixture) : I
             foreach (var d in new[] { a,b,general,irrelevant,stale })
             {
                 db.Add(new RagIndexState { MaterialId = d.Id, Status = d == stale ? "Pending" : "Indexed" });
-                db.Add(new RagChunk { MaterialId = d.Id, Content = d.Title, EmbeddingModel = "embed", Embedding = d == irrelevant ? [0,1] : [1,0] });
+                db.Add(new RagChunk { MaterialId = d.Id, Content = d.Title, EmbeddingModel = "embed", Embedding = d == irrelevant ? [0,1] : d == general ? [1,1] : [1,0] });
             }
             await db.SaveChangesAsync();
         }
@@ -129,6 +129,12 @@ public sealed class AssistantIntegrationTests(ApiIntegrationFixture fixture) : I
         Assert.Equal(2, hits.Count); Assert.Contains(hits, x => x.Source.MaterialId == a.Id); Assert.Contains(hits, x => x.Source.Grade is null);
         Assert.Single(await search.SearchAsync([1,0], "embed", new("query", 10, "Похідна", a.Id), 10, 0.5, default));
         Assert.Empty(await search.SearchAsync([1,0], "another-model", new("query"), 10, 0.5, default));
+        using var admin = await fixture.CreateAuthorizedClientAsync();
+        Assert.Equal(HttpStatusCode.NoContent, (await admin.PatchAsJsonAsync($"/api/admin/documents/{a.Id}/activation", new { isActive = false })).StatusCode);
+        var remaining = Assert.Single(await search.SearchAsync([1,0], "embed", new("query", 10, "Похідна"), 1, 0.5, default));
+        Assert.Equal(general.Id, remaining.Source.MaterialId);
+        Assert.Empty(await search.SearchAsync([1,0], "embed", new("query", MaterialId: a.Id), 1, 0.5, default));
+        Assert.Equal(5, await searchDb.Set<RagChunk>().CountAsync());
     }
     [Fact]
     public async Task Incremental_index_reuses_embeddings_refreshes_metadata_and_deletion_cascades()
@@ -140,6 +146,23 @@ public sealed class AssistantIntegrationTests(ApiIntegrationFixture fixture) : I
         using (var scope = services.CreateScope()) await scope.ServiceProvider.GetRequiredService<IRagIndexer>().IndexAsync(d.Id, false, default);
         var fake = (AssistantTests.FakeProvider)services.GetRequiredService<IEmbeddingService>(); var calls = fake.EmbeddingCalls;
         Assert.Equal(1, calls);
+
+        using var admin = await fixture.CreateAuthorizedClientAsync();
+        await store.SaveSettingsAsync(new() { Enabled = true }, default);
+        var activation = $"/api/admin/documents/{d.Id}/activation";
+        Assert.Equal(HttpStatusCode.NoContent, (await admin.PatchAsJsonAsync(activation, new { isActive = false })).StatusCode);
+        await using (var db = Context())
+        {
+            Assert.Equal("Indexed", (await db.Set<RagIndexState>().SingleAsync()).Status);
+            Assert.Single(await db.Set<RagChunk>().ToArrayAsync());
+        }
+        Assert.Equal(HttpStatusCode.NoContent, (await admin.PatchAsJsonAsync(activation, new { isActive = true })).StatusCode);
+        await using (var db = Context())
+        {
+            var search = new MathArchive.Infrastructure.Assistant.RagSearchService(db);
+            Assert.Single(await search.SearchAsync([1,0], "text-embedding-3-small", new("query"), 1, 0.5, default));
+        }
+        Assert.Equal(calls, fake.EmbeddingCalls);
         using (var scope = services.CreateScope()) await scope.ServiceProvider.GetRequiredService<IRagIndexer>().IndexAsync(d.Id, true, default);
                 Assert.Equal(calls, fake.EmbeddingCalls);
         using (var scope = services.CreateScope()) await scope.ServiceProvider.GetRequiredService<IRagIndexer>().ReindexAsync(RagExtractionMode.NativeOnly, default);
@@ -161,6 +184,54 @@ public sealed class AssistantIntegrationTests(ApiIntegrationFixture fixture) : I
             Assert.Empty(await db.Set<RagChunk>().ToArrayAsync()); Assert.Empty(await db.Set<RagIndexState>().ToArrayAsync());
         }
     }
+    [Fact]
+    public async Task Restoration_queues_missing_and_outdated_indexes()
+    {
+        using var services = Services();
+        var store = services.GetRequiredService<IAssistantStore>();
+        var settings = new AssistantOptions { Enabled = true, RagEnabled = true };
+        await store.SaveSettingsAsync(settings, default);
+        var document = Material(10);
+        await using (var db = Context())
+        {
+            db.Add(document);
+            await db.SaveChangesAsync();
+        }
+
+        using var admin = await fixture.CreateAuthorizedClientAsync();
+        var activation = $"/api/admin/documents/{document.Id}/activation";
+        async Task SetActive(bool isActive) =>
+            Assert.Equal(HttpStatusCode.NoContent, (await admin.PatchAsJsonAsync(activation, new { isActive })).StatusCode);
+
+        await SetActive(false);
+        await SetActive(true);
+
+        await using (var db = Context())
+        {
+            var state = await db.Set<RagIndexState>().SingleAsync();
+            Assert.Equal("Pending", state.Status);
+            state.ApprovedText = "Похідна x² дорівнює 2x.";
+            await db.SaveChangesAsync();
+        }
+        using (var scope = services.CreateScope()) await scope.ServiceProvider.GetRequiredService<IRagIndexer>().IndexAsync(document.Id, false, default);
+
+        await SetActive(false);
+        settings.EmbeddingModel = "test";
+        await store.SaveSettingsAsync(settings, default);
+        await SetActive(true);
+        await using (var db = Context())
+        {
+            Assert.Equal("Pending", (await db.Set<RagIndexState>().SingleAsync()).Status);
+            Assert.Equal("text-embedding-3-small", (await db.Set<RagChunk>().SingleAsync()).EmbeddingModel);
+        }
+        using (var scope = services.CreateScope()) await scope.ServiceProvider.GetRequiredService<IRagIndexer>().IndexAsync(document.Id, false, default);
+        await using (var db = Context())
+        {
+            Assert.Equal("Indexed", (await db.Set<RagIndexState>().SingleAsync()).Status);
+            Assert.Equal("test", (await db.Set<RagChunk>().SingleAsync()).EmbeddingModel);
+        }
+    }
+
     [Fact]
     public async Task Statistics_uses_exclusive_end_date_and_aggregates_agents_and_costs()
     {

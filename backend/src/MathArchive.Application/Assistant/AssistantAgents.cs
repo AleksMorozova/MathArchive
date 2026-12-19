@@ -31,6 +31,13 @@ public static class AssistantRouting
 public sealed class SearchAgent(IRagSearchService search, PaidAiService paid) : IAgent
 {
     public string Name => "SearchAgent";
+
+    public async Task<bool> SourcesStillVisibleAsync(AssistantContext c, CancellationToken ct)
+    {
+        var ids = c.Chunks.Select(x => x.Source.MaterialId).Distinct().ToArray();
+        return ids.Length == 0 || (await search.GetVisibleMaterialIdsAsync(ids, ct)).Length == ids.Length;
+    }
+
     public async Task<AgentResult> ExecuteAsync(AssistantContext c, CancellationToken ct)
     {
         c.AgentCall();
@@ -43,6 +50,12 @@ public sealed class SearchAgent(IRagSearchService search, PaidAiService paid) : 
                 var vector = await paid.EmbedAsync(c, c.Query.Question, ct);
                 c.Chunks = await search.SearchAsync(vector, c.Settings.EmbeddingModel, c.Query,
                     c.Settings.TopK, c.Settings.MinimumRelevance, ct);
+                var ids = c.Chunks.Select(x => x.Source.MaterialId).Distinct().ToArray();
+                if (ids.Length > 0)
+                {
+                    var visible = (await search.GetVisibleMaterialIdsAsync(ids, ct)).ToHashSet();
+                    c.Chunks = c.Chunks.Where(x => visible.Contains(x.Source.MaterialId)).ToArray();
+                }
             }
             c.Executions.Enqueue(new(Name, started, timer.ElapsedMilliseconds, true, "", 0, 0, 0));
             return new(c.Chunks.Count == 0 ? "Відповідних матеріалів не знайдено. Уточни тему або клас." : "Знайдено навчальні матеріали. Переглянь джерела нижче.");

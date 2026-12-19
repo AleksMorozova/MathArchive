@@ -135,6 +135,7 @@ public sealed class TestingServiceTests
         public Task<List<StudentTest>> ListTestsAsync(bool admin, int? grade, CancellationToken ct) => Task.FromResult(Tests.Values.Where(t => !t.IsDeleted && (admin || t.Status == TestStatus.Published)).ToList());
         public Task<StudentTest?> FindTestAsync(Guid id, CancellationToken ct) => Task.FromResult(Tests.GetValueOrDefault(id));
         public Task SaveTestAsync(StudentTest t, CancellationToken ct) { Tests[t.Id] = t; return Task.CompletedTask; }
+        public Task<bool> PublicDocumentExistsAsync(Guid id, CancellationToken ct) => Task.FromResult(true);
         public Task<bool> DocumentExistsAsync(Guid id, CancellationToken ct) => Task.FromResult(true);
         public Task<TestAttempt> CreateAttemptAsync(TestAttempt a, bool repeats, CancellationToken ct) { Attempts[a.Id] = a; return Task.FromResult(a); }
         public Task DeleteTestAsync(Guid id, DateTimeOffset now, CancellationToken ct) { Tests[id].IsDeleted = true; return Task.CompletedTask; }

@@ -239,7 +239,7 @@ describe('DocumentFormPage', () => {
     await user.type(titleInput, 'Моя незбережена назва');
 
     act(() => {
-      queryClient.setQueryData(queryKeys.document('document-id'), {
+      queryClient.setQueryData(queryKeys.adminDocument('document-id'), {
         ...createLoadedDocument(),
         title: 'Назва після фонового оновлення',
         updatedAt: '2026-01-02T00:00:00Z'
@@ -268,7 +268,7 @@ describe('DocumentFormPage', () => {
     await user.click(screen.getByRole('button', { name: 'Зберегти зміни' }));
 
     expect(await screen.findByText(/Матеріал змінився. Відкрийте форму заново/)).toBeInTheDocument();
-    await waitFor(() => expect(queryClient.getQueryData(queryKeys.document(initial.id))).toEqual(latest));
+    await waitFor(() => expect(queryClient.getQueryData(queryKeys.adminDocument(initial.id))).toEqual(latest));
     expect(screen.getByLabelText('Назва')).toHaveValue('Моя чернетка');
   });
 

@@ -13,6 +13,7 @@ namespace MathArchive.Api.Controllers;
 
 [ApiController]
 [Route("api/assistant")]
+[ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 public sealed class AssistantController(AssistantOrchestrator orchestrator, IAssistantStore store, IOptions<JwtOptions> jwt, ILogger<AssistantController> logger) : ControllerBase
 {
     [HttpGet("status")]

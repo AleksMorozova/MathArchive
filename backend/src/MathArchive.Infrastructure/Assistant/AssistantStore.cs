@@ -127,6 +127,10 @@ public sealed class AssistantStore(IServiceScopeFactory scopes, IOptions<Assista
 
 public sealed class RagSearchService(MathArchiveDbContext db) : IRagSearchService
 {
+    public Task<Guid[]> GetVisibleMaterialIdsAsync(Guid[] ids, CancellationToken ct) =>
+        db.Documents.AsNoTracking().Where(MathArchive.Domain.Documents.Document.PublicVisibility)
+            .Where(x => ids.Contains(x.Id)).Select(x => x.Id).ToArrayAsync(ct);
+
     public async Task<IReadOnlyList<RetrievedChunk>> SearchAsync(float[] vector, string model, AssistantQuery query,
         int topK, double minimumRelevance, CancellationToken ct)
     {
@@ -143,7 +147,7 @@ public sealed class RagSearchService(MathArchiveDbContext db) : IRagSearchServic
               FROM unnest(c."Embedding", {vector}::real[]) AS v(a,b)
             ) scores
             WHERE c."EmbeddingModel" = {model} AND cardinality(c."Embedding") = {vector.Length}
-              AND (d.document_type <> 'InteractiveTrainer' OR d.trainer_published)
+              AND d.is_active AND (d.document_type <> 'InteractiveTrainer' OR d.trainer_published)
               AND ({grade}::integer IS NULL OR d.grade = {grade} OR d.grade IS NULL)
               AND ({topic}::text IS NULL OR d.topic = {topic})
               AND ({material}::uuid IS NULL OR d.id = {material})

@@ -5,6 +5,7 @@ import {
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { getApiErrorMessage } from '../../api/apiErrors';
+import { queryKeys } from '../../api/queryKeys';
 import { getTopics, getTrainerLimits } from '../../api/documentsApi';
 import { compareLocalFiles, getReconciliationScope, indexStoredFiles } from '../../api/reconciliationApi';
 import { schoolGrades } from '../../constants/grades';
@@ -43,7 +44,7 @@ export function LocalReconciliationPage() {
   const cachedHashes = useRef(new WeakMap<File, string>());
   const indexCursor = useRef<string | null>(null);
   const limits = useQuery({ queryKey: ['trainer-limits'], queryFn: getTrainerLimits });
-  const topics = useQuery({ queryKey: ['topics'], queryFn: getTopics, enabled: scope === 'partial' && !!selection });
+  const topics = useQuery({ queryKey: queryKeys.adminTopics, queryFn: () => getTopics(true), enabled: scope === 'partial' && !!selection });
   const maximumTrainerSize = limits.data?.maximumFileSize ?? 1024 * 1024;
 
   useEffect(() => () => operation.current?.abort(), []);

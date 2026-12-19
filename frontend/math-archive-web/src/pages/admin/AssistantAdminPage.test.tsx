@@ -85,7 +85,7 @@ describe('AssistantAdminPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Оновити' }));
     await waitFor(() => expect(api.getRagText).toHaveBeenCalledTimes(2));
     expect(screen.getByLabelText('Перевірений текст')).toHaveValue('Учитель перевірив: ax + b = 0.');
-    expect(screen.getByRole('link', { name: 'Переглянути матеріал' })).toHaveAttribute('href', '/materials/real-id');
+    expect(screen.getByRole('link', { name: 'Переглянути матеріал' })).toHaveAttribute('href', '/admin/documents/real-id');
     fireEvent.click(screen.getByRole('button', { name: 'Зберегти текст та індексувати' }));
     await waitFor(() => expect(api.saveRagText).toHaveBeenCalledWith('real-id', 'Учитель перевірив: ax + b = 0.'));
   }, 10000);

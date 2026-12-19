@@ -11,6 +11,7 @@ using MathArchive.Domain.Documents;
 using MathArchive.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using Npgsql;
 using UglyToad.PdfPig;
 using UglyToad.PdfPig.DocumentLayoutAnalysis.TextExtractor;
 
@@ -48,7 +49,7 @@ public static class RagChunking
 public sealed class RagIndexer(MathArchiveDbContext db, IFileStorage files, IAssistantStore store,
     PaidAiService paid, RagIndexLock indexLock, ILogger<RagIndexer> logger) : IRagIndexer
 {
-    private static string Fingerprint(Document document, RagIndexState state, AssistantOptions settings) =>
+    internal static string Fingerprint(Document document, RagIndexState state, AssistantOptions settings) =>
         RagChunking.Hash(JsonSerializer.Serialize(new { document.Title, document.Description, document.Grade,
             document.Topic, document.StoredFileName, state.ApprovedText, settings.EmbeddingModel, settings.ChunkCharacters, settings.ChunkOverlapCharacters }));
 
@@ -111,6 +112,21 @@ public sealed class RagIndexer(MathArchiveDbContext db, IFileStorage files, IAss
         db.ChangeTracker.Clear();
         var settings = await store.GetSettingsAsync(ct);
         if (!settings.RagEnabled) return;
+
+        // Serialize work across workers without holding document row locks during provider calls.
+        await using var connection = ((NpgsqlConnection)db.Database.GetDbConnection()).CloneWith(db.Database.GetConnectionString()!);
+        await connection.OpenAsync(ct);
+        await using var job = await connection.BeginTransactionAsync(ct);
+        await using (var claim = new NpgsqlCommand("SELECT pg_try_advisory_xact_lock(12003, hashtext(@id))", connection, job))
+        {
+            claim.Parameters.AddWithValue("id", id.ToString());
+            if (await claim.ExecuteScalarAsync(ct) is not true)
+            {
+                if (force) throw new AssistantException("ReindexRunning", "Індексація вже виконується.", 409);
+                return;
+            }
+        }
+
         Document document;
         RagIndexState state;
         string fingerprint;
@@ -125,7 +141,8 @@ public sealed class RagIndexer(MathArchiveDbContext db, IFileStorage files, IAss
             state = await LockState(id).SingleOrDefaultAsync(ct) ?? new RagIndexState { MaterialId = id };
             if (db.Entry(state).State == EntityState.Detached) db.Add(state);
             fingerprint = Fingerprint(document, state, settings);
-            if (!force && state.Fingerprint == fingerprint && state.Status == "Indexed") return;
+            if (!force && state.Fingerprint == fingerprint && state.Status == "Indexed" &&
+                await db.Set<RagChunk>().AnyAsync(x => x.MaterialId == id, ct)) return;
             approvedText = state.ApprovedText;
             // Only a previously explicit OCR request can authorize Vision on a worker retry.
             allowVision = requestedMode == RagExtractionMode.AllowVision ||

@@ -1,18 +1,23 @@
 using System.Data;
 using Npgsql;
 using MathArchive.Application.Common;
+using MathArchive.Application.Assistant;
+using MathArchive.Domain.Assistant;
+using MathArchive.Infrastructure.Assistant;
 using MathArchive.Application.Documents;
 using MathArchive.Domain.Documents;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 
 namespace MathArchive.Infrastructure.Persistence;
 
-public sealed class DocumentRepository(MathArchiveDbContext dbContext, ICreateDiagnostics? diagnostics = null) : IDocumentRepository
+public sealed class DocumentRepository(MathArchiveDbContext dbContext, ICreateDiagnostics? diagnostics = null, ILogger<DocumentRepository>? logger = null, IAssistantStore? assistantStore = null) : IDocumentRepository
 {
     public async Task<PagedResult<Document>> SearchAsync(DocumentQueryParameters parameters, CancellationToken cancellationToken)
     {
         var query = dbContext.Documents.AsQueryable();
-        if (!parameters.IncludeUnpublished) query = query.Where(x => x.DocumentType != DocumentType.InteractiveTrainer || x.TrainerPublished);
+        if (!parameters.IncludeNonPublic) query = query.Where(Document.PublicVisibility);
+        else if (parameters.IsActive is { } isActive) query = query.Where(x => x.IsActive == isActive);
 
         if (!string.IsNullOrWhiteSpace(parameters.Search))
         {
@@ -55,6 +60,7 @@ public sealed class DocumentRepository(MathArchiveDbContext dbContext, ICreateDi
             query = query.Where(x => x.CreatedAt < createdToExclusive);
         }
 
+        await using var snapshot = await dbContext.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, cancellationToken);
         var totalCount = await query.CountAsync(cancellationToken);
         var totalPages = totalCount == 0 ? 0 : (int)Math.Ceiling(totalCount / (double)parameters.PageSize);
 
@@ -86,6 +92,7 @@ public sealed class DocumentRepository(MathArchiveDbContext dbContext, ICreateDi
             .Take(parameters.PageSize)
             .ToListAsync(cancellationToken);
 
+        await snapshot.CommitAsync(cancellationToken);
         return new PagedResult<Document>(items, parameters.Page, parameters.PageSize, totalCount, totalPages);
     }
 
@@ -93,6 +100,59 @@ public sealed class DocumentRepository(MathArchiveDbContext dbContext, ICreateDi
     {
         var query = track ? dbContext.Documents : dbContext.Documents.AsNoTracking();
         return query.FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
+    }
+
+    public Task<Document?> GetPublicByIdAsync(Guid id, CancellationToken ct) =>
+        dbContext.Documents.AsNoTracking().Where(Document.PublicVisibility).SingleOrDefaultAsync(x => x.Id == id, ct);
+
+    public async Task<bool> SetActivationAsync(Guid id, bool isActive, DateTimeOffset now, CancellationToken ct)
+    {
+        var settings = isActive && assistantStore is not null ? await assistantStore.GetSettingsAsync(ct) : null;
+        await using var transaction = await dbContext.Database.BeginTransactionAsync(ct);
+        DateTimeOffset? deactivatedAt = isActive ? null : now;
+        var updated = await dbContext.Documents.Where(x => x.Id == id && x.IsActive != isActive)
+            .ExecuteUpdateAsync(setters => setters
+                .SetProperty(x => x.IsActive, isActive)
+                .SetProperty(x => x.DeactivatedAtUtc, deactivatedAt), ct);
+        if (updated == 0)
+            return await dbContext.Documents.AnyAsync(x => x.Id == id, ct);
+
+        if (isActive)
+        {
+            // Legacy documents may have no persisted index state. Keep existing work and embeddings.
+            await dbContext.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO rag_index_states
+                    ("MaterialId", "Fingerprint", "Status", "FullReindex", "SourceFingerprint", "ExtractionMethod", "ExtractionStatus")
+                VALUES ({id}, '', 'Pending', FALSE, '', '', 'Pending')
+                ON CONFLICT ("MaterialId") DO NOTHING
+                """, ct);
+
+            var state = await dbContext.Set<RagIndexState>().AsNoTracking().SingleAsync(x => x.MaterialId == id, ct);
+            if (state.Status == "Indexed")
+            {
+                var document = await dbContext.Documents.AsNoTracking().SingleAsync(x => x.Id == id, ct);
+                var hasChunks = await dbContext.Set<RagChunk>().AnyAsync(x => x.MaterialId == id, ct);
+                if (!hasChunks || (settings is not null && state.Fingerprint != RagIndexer.Fingerprint(document, state, settings)))
+                    await dbContext.Set<RagIndexState>().Where(x => x.MaterialId == id && x.Status == "Indexed")
+                        .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.Status, "Pending"), ct);
+            }
+        }
+
+        await transaction.CommitAsync(ct);
+        logger?.LogInformation("Document {DocumentId} activation changed to {IsActive}.", id, isActive);
+        return true;
+    }
+
+    public async Task<IReadOnlyList<PublicDocumentSitemapEntry>> GetPublicSitemapAsync(CancellationToken ct) =>
+        await dbContext.Documents.AsNoTracking().Where(Document.PublicVisibility)
+            .OrderBy(x => x.Id).Select(x => new PublicDocumentSitemapEntry(x.Id, x.UpdatedAt)).ToArrayAsync(ct);
+
+    public async Task<DocumentActivationCounts> GetActivationCountsAsync(CancellationToken ct)
+    {
+        var counts = await dbContext.Documents.GroupBy(x => x.IsActive)
+            .Select(group => new { IsActive = group.Key, Count = group.Count() }).ToArrayAsync(ct);
+        return new(counts.Sum(x => x.Count), counts.SingleOrDefault(x => x.IsActive)?.Count ?? 0,
+            counts.SingleOrDefault(x => !x.IsActive)?.Count ?? 0);
     }
 
     public async Task<IReadOnlyList<Document>> GetByGradeAsync(int grade, bool track, CancellationToken cancellationToken)
@@ -107,11 +167,11 @@ public sealed class DocumentRepository(MathArchiveDbContext dbContext, ICreateDi
             .ToListAsync(cancellationToken);
     }
 
-    public async Task<IReadOnlyList<string>> GetTopicsAsync(CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<string>> GetTopicsAsync(CancellationToken cancellationToken, bool admin = false)
     {
-        return await dbContext.Documents
-            .AsNoTracking()
-            .Where(x => x.DocumentType != DocumentType.InteractiveTrainer || x.TrainerPublished)
+        var query = dbContext.Documents.AsNoTracking();
+        if (!admin) query = query.Where(Document.PublicVisibility);
+        return await query
             .Select(x => x.Topic)
             .Distinct()
             .OrderBy(x => x)
@@ -149,7 +209,7 @@ public sealed class DocumentRepository(MathArchiveDbContext dbContext, ICreateDi
 
     private static IQueryable<ReconciliationMaterial> ProjectReconciliation(IQueryable<Document> query) =>
         query.AsNoTracking().OrderBy(x => x.Title).ThenBy(x => x.Id).Select(x => new ReconciliationMaterial(
-            x.Id, x.Title, x.OriginalFileName, x.FileSize, x.Grade, x.TrainerGrades, x.ContentHash, x.UpdatedAt, x.CreatedAt, x.Topic));
+            x.Id, x.Title, x.OriginalFileName, x.FileSize, x.Grade, x.TrainerGrades, x.ContentHash, x.UpdatedAt, x.CreatedAt, x.Topic, x.IsActive));
 
     public async Task<IReadOnlyList<HashBackfillItem>> GetUnhashedFilesAsync(Guid? after, int limit, CancellationToken ct)
     {

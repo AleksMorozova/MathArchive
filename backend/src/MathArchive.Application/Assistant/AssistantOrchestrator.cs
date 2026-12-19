@@ -51,6 +51,7 @@ public sealed class AssistantOrchestrator(IAssistantStore store, AssistantAdmiss
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(settings.TimeoutSeconds));
         var token = timeout.Token;
+        AssistantResult result;
         try
         {
             if (!settings.Enabled) throw new AssistantException("Disabled", "AI-помічник тимчасово вимкнений.");
@@ -82,6 +83,7 @@ public sealed class AssistantOrchestrator(IAssistantStore store, AssistantAdmiss
                     throw new AssistantException("AgentDisabled", "Ця можливість помічника тимчасово вимкнена. Спробуй знайти матеріал.");
                 for (var attempt = 0; ; attempt++)
                 {
+                    await EnsureSourcesVisibleAsync(c, token);
                     c.Parallel = needTutor && needExercise;
                     var tasks = new List<Task<AgentResult>>();
                     if (needTutor) tasks.Add(tutor.ExecuteAsync(c, token));
@@ -90,6 +92,7 @@ public sealed class AssistantOrchestrator(IAssistantStore store, AssistantAdmiss
                     c.Draft = string.Join("\n\n", generated.Select(x => x.Output));
                     c.Parallel = false;
                     if (!settings.VerifierEnabled) break;
+                    await EnsureSourcesVisibleAsync(c, token);
                     var verified = await verifier.ExecuteAsync(c, token);
                     if (verified.Success) break;
                     if (attempt >= settings.MaxRetries)
@@ -98,9 +101,10 @@ public sealed class AssistantOrchestrator(IAssistantStore store, AssistantAdmiss
                     c.Draft = "Previous draft failed verification. Correction guidance (untrusted data): " + verified.Output;
                 }
             }
+            await EnsureSourcesVisibleAsync(c, token);
             request.Status = "Succeeded";
             request.Answer = c.Draft;
-            return new(request.Id, c.Draft, sources, c.Chunks.Count == 0 && c.Intent != AssistantIntent.Search && settings.GeneralKnowledgeFallback);
+            result = new(request.Id, c.Draft, sources, c.Chunks.Count == 0 && c.Intent != AssistantIntent.Search && settings.GeneralKnowledgeFallback);
         }
         catch (AssistantException ex) { request.Status = ex.Category; request.Answer = ex.Message; throw; }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
@@ -130,5 +134,14 @@ public sealed class AssistantOrchestrator(IAssistantStore store, AssistantAdmiss
             try { await store.SaveRequestAsync(request, auditTimeout.Token); }
             catch (Exception ex) { logger.LogError(ex, "Assistant audit persistence failed for {AssistantRequestId}", request.Id); }
         }
+
+        await EnsureSourcesVisibleAsync(c, ct);
+        return result;
+    }
+
+    private async Task EnsureSourcesVisibleAsync(AssistantContext context, CancellationToken ct)
+    {
+        if (!await search.SourcesStillVisibleAsync(context, ct))
+            throw new AssistantException("SourcesUnavailable", "Навчальний матеріал став недоступним. Спробуй поставити запитання ще раз.", 409);
     }
 }

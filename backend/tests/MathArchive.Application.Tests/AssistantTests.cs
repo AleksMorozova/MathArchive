@@ -152,14 +152,42 @@ public sealed class AssistantTests
             Orchestrator = new(Store, new AssistantAdmission(), new(Search, paid), new(paid), new(paid), new(paid), paid, NullLogger<AssistantOrchestrator>.Instance);
         }
     }
+    [Fact]
+    public async Task Stale_retrieval_candidate_is_removed_before_context_assembly()
+    {
+        var fixture = new Fixture();
+        fixture.Search.Visible = false;
+
+        var answer = await fixture.Orchestrator.QueryAsync(new("Поясни тему"), "stale", default);
+
+        Assert.Empty(answer.Sources);
+        Assert.DoesNotContain(fixture.Search.Content, fixture.Provider.LastInput);
+    }
+
+    [Fact]
+    public async Task Hiding_a_source_during_generation_discards_the_generated_answer()
+    {
+        var fixture = new Fixture();
+        fixture.Provider.OnGenerate = () => fixture.Search.Visible = false;
+
+        var error = await Assert.ThrowsAsync<AssistantException>(() =>
+            fixture.Orchestrator.QueryAsync(new("Поясни тему"), "in-flight", default));
+
+        Assert.Equal("SourcesUnavailable", error.Category);
+        Assert.Equal(1, fixture.Provider.Calls);
+        Assert.DoesNotContain("UNVERIFIED", fixture.Store.Last!.Answer);
+    }
+
     public sealed class FakeProvider : IAssistantProvider, IEmbeddingService
     {
         public int Calls, EmbeddingCalls;
         public bool Pass = true, Fail;
+        public Action? OnGenerate;
         public string LastInstructions = "", LastInput = "";
         public Task<ProviderResult> GenerateAsync(string model, string instructions, string input, int maxOutputTokens, CancellationToken ct)
         {
             Interlocked.Increment(ref Calls); LastInstructions = instructions; LastInput = input;
+            OnGenerate?.Invoke();
             if (Fail) throw new InvalidOperationException("secret-provider-error");
             return Task.FromResult(new ProviderResult(instructions.Contains("Independently verify") ? $"{{\"passed\":{Pass.ToString().ToLowerInvariant()},\"feedback\":\"correct it\"}}" : "UNVERIFIED draft", 100, 50));
         }
@@ -169,6 +197,9 @@ public sealed class AssistantTests
     public sealed class FakeSearch : IRagSearchService
     {
         public Guid MaterialId = Guid.NewGuid();
+        public bool Visible = true;
+        public Task<Guid[]> GetVisibleMaterialIdsAsync(Guid[] ids, CancellationToken ct) =>
+            Task.FromResult(Visible ? ids : []);
         public string Content = "Похідна x² дорівнює 2x.";
         public Task<IReadOnlyList<RetrievedChunk>> SearchAsync(float[] vector, string model, AssistantQuery query, int topK, double minimumRelevance, CancellationToken ct)
         {

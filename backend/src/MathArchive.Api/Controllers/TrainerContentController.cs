@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Mvc;
 namespace MathArchive.Api.Controllers;
 
 [ApiController]
+[ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 public sealed class TrainerContentController(DocumentService documents, IConfiguration configuration, TrainerResponsePolicy responsePolicy) : ControllerBase
 {
     [HttpGet("api/documents/trainer-limits")]
