@@ -36,6 +36,24 @@ public sealed class AiUsageRepository(MathArchiveDbContext dbContext) : IAiUsage
                 aggregate.PricedCount == 0 ? null : aggregate.Cost, aggregate.AverageDuration);
     }
 
+    public async Task<AiUsageBreakdown> GetBreakdownAsync(AiUsageQuery query, CancellationToken cancellationToken)
+    {
+        var records = ApplyFilters(dbContext.AiUsageRecords.AsNoTracking(), query);
+        var days = await records.GroupBy(x => x.StartedAt.Date)
+            .Select(g => new { Date = g.Key, Requests = g.Count(), Cost = g.Any(x => x.EstimatedCostUsd != null) ? g.Sum(x => x.EstimatedCostUsd) : null })
+            .OrderBy(row => row.Date).ToListAsync(cancellationToken);
+        var operations = await GroupUsageAsync(records.GroupBy(x => x.Operation), cancellationToken);
+        var models = await GroupUsageAsync(records.GroupBy(x => x.Model), cancellationToken);
+        return new(days.Select(x => new AiUsageBucket(x.Date.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture), x.Requests, x.Cost)).ToArray(),
+            operations.OrderBy(x => x.Label, StringComparer.Ordinal).ToArray(),
+            models.OrderBy(x => x.Label, StringComparer.Ordinal).ToArray());
+    }
+
+    private static Task<List<AiUsageBucket>> GroupUsageAsync(IQueryable<IGrouping<string, AiUsageRecord>> groups,
+        CancellationToken cancellationToken) =>
+        groups.Select(g => new AiUsageBucket(g.Key, g.Count(),
+            g.Any(x => x.EstimatedCostUsd != null) ? g.Sum(x => x.EstimatedCostUsd) : null)).ToListAsync(cancellationToken);
+
     public async Task<AiCostRecalculationResult> RecalculateMissingCostsAsync(
         IOpenAiUsageCostCalculator calculator, CancellationToken cancellationToken)
     {

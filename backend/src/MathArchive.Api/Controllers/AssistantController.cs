@@ -88,7 +88,8 @@ public sealed class AdminAssistantController(IAssistantStore store, IRagIndexer 
                           from s in joined.DefaultIfEmpty()
                           orderby d.Title
                           select new { materialId = d.Id, d.Title, d.OriginalFileName, d.FileSize,
-                              status = s == null ? "Pending" : s.Status,
+                              status = s == null || s.Status == RagIndexState.PendingVision ? "Pending" :
+                                  s.Status == RagIndexState.IndexingVision ? "Indexing" : s.Status,
                               extractionMethod = s == null ? "" : s.ExtractionMethod,
                               extractionStatus = s == null ? "Pending" : s.ExtractionStatus,
                               extractedAt = s == null ? null : s.ExtractedAt,
@@ -117,7 +118,7 @@ public sealed class AdminAssistantController(IAssistantStore store, IRagIndexer 
     [HttpPost("rag/reindex")]
     public async Task<IActionResult> Reindex(CancellationToken ct)
     {
-        await indexer.ReindexAsync(ct);
+        await indexer.ReindexAsync(RagExtractionMode.NativeOnly, ct);
         return NoContent();
     }
     [HttpPost("rag/pending")]
@@ -136,7 +137,7 @@ public sealed class AdminAssistantController(IAssistantStore store, IRagIndexer 
     [HttpPost("rag/vision")]
     public async Task<IActionResult> Vision(CancellationToken ct)
     {
-        await indexer.ReindexAsync(ct, allowVision: true);
+        await indexer.ReindexAsync(RagExtractionMode.AllowVision, ct);
         return NoContent();
     }
     [HttpPost("rag/materials/{id:guid}/vision")]
@@ -162,13 +163,22 @@ public sealed class AdminAssistantController(IAssistantStore store, IRagIndexer 
         var settings = await store.GetSettingsAsync(ct);
         if (string.IsNullOrWhiteSpace(input.Text) || input.Text.Length > settings.MaxDocumentCharacters)
             throw new AssistantException("Validation", "Уведи текст у межах ліміту документа.", 400);
-        if (!await db.Documents.AnyAsync(x => x.Id == id, ct)) return NotFound();
-        var state = await db.Set<RagIndexState>().FindAsync([id], ct);
-        if (state is null) db.Add(state = new RagIndexState { MaterialId = id });
-        state.ApprovedText = input.Text.Trim(); state.Status = "Pending";
-        if (state.ExtractionMethod.Length == 0) state.ExtractionMethod = "Teacher Approved";
-        state.ExtractionStatus = "Approved"; state.ExtractionError = null;
-        await db.SaveChangesAsync(ct);
+        await using (var tx = await db.Database.BeginTransactionAsync(ct))
+        {
+            // Match the indexer's document-then-state order, including the first approval of a legacy row.
+            var document = await db.Documents.FromSqlInterpolated($"SELECT * FROM documents WHERE id = {id} FOR UPDATE")
+                .AsNoTracking().SingleOrDefaultAsync(ct);
+            if (document is null) return NotFound();
+            var state = await db.Set<RagIndexState>().FindAsync([id], ct);
+            if (state is null) db.Add(state = new RagIndexState { MaterialId = id });
+            state.ApprovedText = input.Text.Trim();
+            state.Status = "Pending";
+            if (state.ExtractionMethod.Length == 0) state.ExtractionMethod = "Teacher Approved";
+            state.ExtractionStatus = "Approved";
+            state.ExtractionError = null;
+            await db.SaveChangesAsync(ct);
+            await tx.CommitAsync(ct);
+        }
         await indexer.IndexAsync(id, false, ct);
         return NoContent();
     }

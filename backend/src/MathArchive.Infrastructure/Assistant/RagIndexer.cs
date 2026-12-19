@@ -60,14 +60,14 @@ public sealed class RagIndexer(MathArchiveDbContext db, IFileStorage files, IAss
         {
             var state = await db.Set<RagIndexState>().FindAsync([document.Id], ct);
             if (state is null) db.Add(state = new RagIndexState { MaterialId = document.Id });
-            if (state.Status == "Indexing") continue;
+            if (state.Status is "Indexing" or RagIndexState.IndexingVision or RagIndexState.PendingVision) continue;
             if (materialId is null && state.Status == "Indexed" && state.Fingerprint == Fingerprint(document, state, settings)) continue;
             state.Status = "Pending";
             state.ExtractionError = null;
         }
         await db.SaveChangesAsync(ct);
     }
-    public async Task ReindexAsync(CancellationToken ct, bool allowVision = true)
+    public async Task ReindexAsync(RagExtractionMode mode, CancellationToken ct)
     {
         var settings = await store.GetSettingsAsync(ct);
         if (!settings.RagEnabled) throw new AssistantException("Disabled", "Увімкни RAG перед індексацією.");
@@ -89,7 +89,7 @@ public sealed class RagIndexer(MathArchiveDbContext db, IFileStorage files, IAss
                     await db.SaveChangesAsync(ct);
                     break;
                 }
-                foreach (var id in ids) await IndexCoreAsync(id, true, ct, allowVision);
+                foreach (var id in ids) await IndexCoreAsync(id, true, mode, ct);
             }
         }
         finally { indexLock.Gate.Release(); }
@@ -97,30 +97,45 @@ public sealed class RagIndexer(MathArchiveDbContext db, IFileStorage files, IAss
     public async Task IndexAsync(Guid materialId, bool force, CancellationToken ct)
     {
         await indexLock.Gate.WaitAsync(ct);
-        try { await IndexCoreAsync(materialId, force, ct, allowVision: true); }
+        try { await IndexCoreAsync(materialId, force, requestedMode: null, ct); }
         finally { indexLock.Gate.Release(); }
     }
     public async Task ExtractVisionAsync(Guid materialId, CancellationToken ct)
     {
         if (!await indexLock.Gate.WaitAsync(0, ct)) throw new AssistantException("ReindexRunning", "Індексація вже виконується.", 409);
-        try { await IndexCoreAsync(materialId, true, ct, true); }
+        try { await IndexCoreAsync(materialId, true, RagExtractionMode.AllowVision, ct); }
         finally { indexLock.Gate.Release(); }
     }
-    private async Task IndexCoreAsync(Guid id, bool force, CancellationToken ct, bool allowVision = false)
+    private async Task IndexCoreAsync(Guid id, bool force, RagExtractionMode? requestedMode, CancellationToken ct)
     {
         db.ChangeTracker.Clear();
         var settings = await store.GetSettingsAsync(ct);
         if (!settings.RagEnabled) return;
-        var document = await db.Documents.AsNoTracking().SingleOrDefaultAsync(x => x.Id == id, ct);
-        if (document is null) return;
-        var state = await db.Set<RagIndexState>().SingleOrDefaultAsync(x => x.MaterialId == id, ct);
-        if (state is null) db.Add(state = new RagIndexState { MaterialId = id });
-        var fingerprint = Fingerprint(document, state, settings);
-        if (!force && state.Fingerprint == fingerprint && state.Status == "Indexed") return;
-        var approvedText = state.ApprovedText;
-        state.Status = "Indexing";
-        state.ExtractionError = null;
-        await db.SaveChangesAsync(ct);
+        Document document;
+        RagIndexState state;
+        string fingerprint;
+        string? approvedText;
+        bool allowVision;
+        string indexingStatus;
+        await using (var tx = await db.Database.BeginTransactionAsync(ct))
+        {
+            var current = await LockDocumentAsync(id, ct);
+            if (current is null) return;
+            document = current;
+            state = await LockState(id).SingleOrDefaultAsync(ct) ?? new RagIndexState { MaterialId = id };
+            if (db.Entry(state).State == EntityState.Detached) db.Add(state);
+            fingerprint = Fingerprint(document, state, settings);
+            if (!force && state.Fingerprint == fingerprint && state.Status == "Indexed") return;
+            approvedText = state.ApprovedText;
+            // Only a previously explicit OCR request can authorize Vision on a worker retry.
+            allowVision = requestedMode == RagExtractionMode.AllowVision ||
+                (requestedMode is null && state.Status is RagIndexState.PendingVision or RagIndexState.IndexingVision);
+            indexingStatus = allowVision ? RagIndexState.IndexingVision : "Indexing";
+            state.Status = indexingStatus;
+            state.ExtractionError = null;
+            await db.SaveChangesAsync(ct);
+            await tx.CommitAsync(ct);
+        }
         var audit = new AssistantRequest { Query = "Індексація матеріалу: " + document.Title, Intent = "Index", ActorHash = "admin-index" };
         var indexSettings = JsonSerializer.Deserialize<AssistantOptions>(JsonSerializer.Serialize(settings))!;
         indexSettings.MaxInputTokens = Math.Max(settings.MaxDocumentCharacters * 4 + 10000, 400000);
@@ -143,8 +158,12 @@ public sealed class RagIndexer(MathArchiveDbContext db, IFileStorage files, IAss
                     state.ExtractionStatus = native.Sufficient ? "Extracted" : "NeedsText";
                     state.ExtractedAt = DateTimeOffset.UtcNow;
                     state.ExtractionError = null;
-                    if (!await SourceStillCurrentAsync(document, approvedText, token)) { audit.Status = "Superseded"; return; }
-                    await db.SaveChangesAsync(token);
+                    if (allowVision && !native.Sufficient &&
+                        !await SaveExtractionAsync(document, approvedText, indexingStatus, token))
+                    {
+                        audit.Status = "Superseded";
+                        return;
+                    }
                 }
                 if (allowVision && state.ExtractionStatus is "NeedsText" or "Failed")
                 {
@@ -153,7 +172,6 @@ public sealed class RagIndexer(MathArchiveDbContext db, IFileStorage files, IAss
                     {
                         var result = await paid.ExtractAsync(context, inputs, token);
                         if (result.Text.Length > settings.MaxDocumentCharacters) throw new IOException("Vision text exceeds character limit");
-                        if (!await SourceStillCurrentAsync(document, approvedText, token)) { audit.Status = "Superseded"; return; }
                         state.ExtractedText = result.Text.Trim();
                         state.ExtractionMethod = "Vision/OCR";
                         state.ExtractionStatus = IsUsableVisionText(state.ExtractedText) ? "Extracted" : "NeedsText";
@@ -165,17 +183,21 @@ public sealed class RagIndexer(MathArchiveDbContext db, IFileStorage files, IAss
                 // Previously cached OCR can be used without paying for extraction again.
                 if (state.ExtractionStatus == "NeedsReview" && IsUsableVisionText(state.ExtractedText))
                     state.ExtractionStatus = "Extracted";
-                // Persist transcription before embeddings, including when embedding later fails.
-                if (!await SourceStillCurrentAsync(document, approvedText, token)) { audit.Status = "Superseded"; return; }
-                await db.SaveChangesAsync(token);
-                text = state.ExtractedText;
-                if (state.ExtractionStatus != "Extracted")
-                {
+                // Save the text and its terminal state together, before requesting embeddings.
+                var extracted = state.ExtractionStatus == "Extracted";
+                if (!extracted)
                     state.Status = state.ExtractionStatus == "NeedsReview" ? "NeedsReview" : "NeedsText";
-                    await db.SaveChangesAsync(token);
+                if (!await SaveExtractionAsync(document, approvedText, indexingStatus, token))
+                {
+                    audit.Status = "Superseded";
+                    return;
+                }
+                if (!extracted)
+                {
                     audit.Status = state.Status;
                     return;
                 }
+                text = state.ExtractedText;
             }
             if (approvedText is not null)
             {
@@ -199,11 +221,8 @@ public sealed class RagIndexer(MathArchiveDbContext db, IFileStorage files, IAss
             }
             // Lock briefly only for committing index data; provider calls occur before this transaction.
             await using var tx = await db.Database.BeginTransactionAsync(token);
-            var current = await db.Documents.FromSqlInterpolated($"SELECT * FROM documents WHERE id = {id} FOR UPDATE").AsNoTracking().SingleOrDefaultAsync(token);
-            var currentState = await db.Set<RagIndexState>().AsNoTracking().SingleOrDefaultAsync(x => x.MaterialId == id, token);
-            if (current is null || current.UpdatedAt != document.UpdatedAt || currentState?.ApprovedText != approvedText)
+            if (await LockCurrentStateAsync(document, approvedText, indexingStatus, token) is null)
             {
-                await tx.RollbackAsync(token);
                 audit.Status = "Superseded";
                 return;
             }
@@ -217,15 +236,39 @@ public sealed class RagIndexer(MathArchiveDbContext db, IFileStorage files, IAss
         }
         catch (Exception ex)
         {
-            audit.Status = ex is AssistantException safe ? safe.Category : "IndexFailed";
-            logger.LogWarning(ex, "RAG indexing failed for {MaterialId}", id);
+            var deferred = ex is AssistantException { Category: "DailyBudget" or "Disabled" };
+            var cancelled = ex is OperationCanceledException && ct.IsCancellationRequested;
+            audit.Status = cancelled ? "Cancelled" : ex is AssistantException safe ? safe.Category :
+                ex is OperationCanceledException && token.IsCancellationRequested ? "TimedOut" : "IndexFailed";
+            if (deferred || cancelled)
+                logger.LogInformation("RAG indexing paused for {MaterialId}: {Category}", id, audit.Status);
+            else
+                logger.LogWarning(ex, "RAG indexing failed for {MaterialId}", id);
             db.ChangeTracker.Clear();
             using var failureTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-            await db.Set<RagIndexState>().Where(x => x.MaterialId == id && x.ApprovedText == approvedText)
-                .Where(x => db.Documents.Any(d => d.Id == id && d.UpdatedAt == document.UpdatedAt && d.StoredFileName == document.StoredFileName))
-                .ExecuteUpdateAsync(s => s.SetProperty(x => x.Status, ct.IsCancellationRequested ? "Pending" : "Failed")
-                .SetProperty(x => x.ExtractionError, audit.Status), failureTimeout.Token);
-            if (ct.IsCancellationRequested || ex is AssistantException { Category: "DailyBudget" or "Disabled" }) throw;
+            var recoveryToken = failureTimeout.Token;
+            try
+            {
+                await using var tx = await db.Database.BeginTransactionAsync(recoveryToken);
+                var current = await LockCurrentStateAsync(document, approvedText, indexingStatus, recoveryToken);
+                if (current is null)
+                    audit.Status = "Superseded";
+                else
+                {
+                    db.Attach(current);
+                    current.Status = deferred || cancelled
+                        ? (allowVision ? RagIndexState.PendingVision : "Pending")
+                        : "Failed";
+                    current.ExtractionError = audit.Status;
+                    await db.SaveChangesAsync(recoveryToken);
+                    await tx.CommitAsync(recoveryToken);
+                }
+            }
+            catch (Exception recoveryError)
+            {
+                logger.LogError(recoveryError, "Could not record RAG indexing outcome for {MaterialId}", id);
+            }
+            if (cancelled || deferred) throw;
         }
         finally
         {
@@ -241,9 +284,32 @@ public sealed class RagIndexer(MathArchiveDbContext db, IFileStorage files, IAss
     }
     private static bool IsUsableVisionText(string? text) => !string.IsNullOrWhiteSpace(text) &&
         text.Count(char.IsLetterOrDigit) >= 20 && !text.Trim().Equals("[Нерозбірливо]", StringComparison.Ordinal);
-    private async Task<bool> SourceStillCurrentAsync(Document document, string? approved, CancellationToken ct) =>
-        await db.Documents.AnyAsync(x => x.Id == document.Id && x.StoredFileName == document.StoredFileName, ct) &&
-        await db.Set<RagIndexState>().AsNoTracking().AnyAsync(x => x.MaterialId == document.Id && x.ApprovedText == approved, ct);
+    private Task<Document?> LockDocumentAsync(Guid id, CancellationToken ct) =>
+        db.Documents.FromSqlInterpolated($"SELECT * FROM documents WHERE id = {id} FOR UPDATE")
+            .AsNoTracking().SingleOrDefaultAsync(ct);
+
+    private IQueryable<RagIndexState> LockState(Guid id) => db.Set<RagIndexState>()
+        .FromSqlInterpolated($"""SELECT * FROM rag_index_states WHERE "MaterialId" = {id} FOR UPDATE""");
+
+    private async Task<RagIndexState?> LockCurrentStateAsync(Document document, string? approved, string indexingStatus, CancellationToken ct)
+    {
+        // Keep both version checks and the subsequent write in the same short transaction.
+        var current = await LockDocumentAsync(document.Id, ct);
+        if (current is null || current.UpdatedAt != document.UpdatedAt || current.StoredFileName != document.StoredFileName)
+            return null;
+        var state = await LockState(document.Id).AsNoTracking().SingleOrDefaultAsync(ct);
+        return state?.Status == indexingStatus && state.ApprovedText == approved ? state : null;
+    }
+
+    private async Task<bool> SaveExtractionAsync(Document document, string? approved, string indexingStatus, CancellationToken ct)
+    {
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        if (await LockCurrentStateAsync(document, approved, indexingStatus, ct) is null) return false;
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+        return true;
+    }
+
     private sealed record NativeExtraction(string Text, string Method, bool Sufficient);
     private static bool SufficientText(string text) => text.Count(char.IsLetterOrDigit) >= 40 && !text.Contains('\uFFFD');
     private async Task<NativeExtraction> ExtractAsync(Document document, int maximum, CancellationToken ct)

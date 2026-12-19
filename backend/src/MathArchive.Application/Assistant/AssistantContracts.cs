@@ -99,10 +99,12 @@ public interface IRagSearchService
 {
     Task<IReadOnlyList<RetrievedChunk>> SearchAsync(float[] vector, string model, AssistantQuery query, int topK, double minimumRelevance, CancellationToken ct);
 }
+public enum RagExtractionMode { NativeOnly, AllowVision }
+
 public interface IRagIndexer
 {
     Task IndexAsync(Guid materialId, bool force, CancellationToken ct);
-    Task ReindexAsync(CancellationToken ct, bool allowVision = true);
+    Task ReindexAsync(RagExtractionMode mode, CancellationToken ct);
     Task ExtractVisionAsync(Guid materialId, CancellationToken ct);
     Task ScheduleMissingAsync(Guid? materialId, CancellationToken ct);
 }

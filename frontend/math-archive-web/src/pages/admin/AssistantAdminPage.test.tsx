@@ -22,7 +22,7 @@ describe('AssistantAdminPage', () => {
     renderPage();
     expect(screen.queryByText('Статистика за період')).not.toBeInTheDocument();
     expect(api.getAssistantStatistics).not.toHaveBeenCalled();
-    fireEvent.click(await screen.findByRole('button', { name: 'Переіндексувати RAG' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Переіндексувати RAG без OCR' }));
     expect(api.reindexRag).not.toHaveBeenCalled();
     fireEvent.click(await screen.findByRole('button', { name: 'Підтвердити' }));
     await waitFor(() => expect(api.reindexRag).toHaveBeenCalledTimes(1));
@@ -39,7 +39,7 @@ describe('AssistantAdminPage', () => {
     expect(screen.getByText(/вимкни обидва перемикачі й збережи/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Зберегти налаштування' }));
     await waitFor(() => expect(api.saveAssistantSettings).toHaveBeenCalledWith(expect.objectContaining({ enabled: false, ragEnabled: true }), expect.anything()));
-    expect(screen.getByRole('button', { name: 'Переіндексувати RAG' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Переіндексувати RAG без OCR' })).toBeEnabled();
   });
   it('allows preparing the archive when public chat is disabled and prevents repeated scheduling', async () => {
     vi.mocked(api.getAssistantSettings).mockResolvedValue({ ...settings, enabled: false });
@@ -68,7 +68,7 @@ describe('AssistantAdminPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Підтвердити платне OCR' }));
     await waitFor(() => expect(api.extractRagVision).toHaveBeenCalledWith(undefined));
     expect(await screen.findByRole('button', { name: 'Розпізнаємо…' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Переіндексувати RAG' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Переіндексувати RAG без OCR' })).toBeDisabled();
     complete();
   });
   it('loads extracted text for review and preserves dirty edits through background refresh', async () => {
@@ -89,4 +89,19 @@ describe('AssistantAdminPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Зберегти текст та індексувати' }));
     await waitFor(() => expect(api.saveRagText).toHaveBeenCalledWith('real-id', 'Учитель перевірив: ax + b = 0.'));
   }, 10000);
+});
+
+it('keeps a draft across settings tabs and blocks invalid values', async () => {
+  vi.mocked(api.saveAssistantSettings).mockResolvedValue();
+  renderPage();
+  fireEvent.click(await screen.findByRole('tab', { name: 'Моделі' }));
+  const model = screen.getByLabelText('Модель embeddings');
+  fireEvent.change(model, { target: { value: '' } });
+  fireEvent.click(screen.getByRole('tab', { name: 'Бюджет і токени' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Зберегти налаштування' }));
+  expect(api.saveAssistantSettings).not.toHaveBeenCalled();
+  expect(screen.getByLabelText('Модель embeddings')).toHaveValue('');
+  fireEvent.change(screen.getByLabelText('Модель embeddings'), { target: { value: 'new-embed' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Зберегти налаштування' }));
+  await waitFor(() => expect(api.saveAssistantSettings).toHaveBeenCalledWith(expect.objectContaining({ embeddingModel: 'new-embed' }), expect.anything()));
 });

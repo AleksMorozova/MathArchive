@@ -49,6 +49,9 @@ public sealed class AiDailySpend
 
 public sealed class RagIndexState
 {
+    public const string PendingVision = "PendingVision";
+    public const string IndexingVision = "IndexingVision";
+
     public Guid MaterialId { get; set; }
     public string Fingerprint { get; set; } = "";
     public string? ApprovedText { get; set; }

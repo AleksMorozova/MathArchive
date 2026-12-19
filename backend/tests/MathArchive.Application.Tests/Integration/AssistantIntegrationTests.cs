@@ -142,7 +142,7 @@ public sealed class AssistantIntegrationTests(ApiIntegrationFixture fixture) : I
         Assert.Equal(1, calls);
         using (var scope = services.CreateScope()) await scope.ServiceProvider.GetRequiredService<IRagIndexer>().IndexAsync(d.Id, true, default);
                 Assert.Equal(calls, fake.EmbeddingCalls);
-        using (var scope = services.CreateScope()) await scope.ServiceProvider.GetRequiredService<IRagIndexer>().ReindexAsync(default);
+        using (var scope = services.CreateScope()) await scope.ServiceProvider.GetRequiredService<IRagIndexer>().ReindexAsync(RagExtractionMode.NativeOnly, default);
         await using (var db = Context()) Assert.NotNull((await db.Set<AssistantSetting>().SingleAsync()).LastFullReindex);
         Assert.Equal(calls, fake.EmbeddingCalls);
         await using (var db = Context())
