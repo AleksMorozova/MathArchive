@@ -29,7 +29,9 @@ export function DocumentFormPage({ mode, reconciliation }: DocumentFormPageProps
   const queryClient = useQueryClient();
   const [progress, setProgress] = useState(0);
   const [message, setMessage] = useState('');
-  const hydratedDocumentId = useRef<string | null>(null);
+  const hydratedDocument = useRef<{ id: string; updatedAt: string } | null>(null);
+  const uploadId = useRef<string | null>(null);
+  const submitting = useRef(false);
   const documentQuery = useDocument(id ?? '');
   const existing = mode === 'edit' ? documentQuery.data : undefined;
 
@@ -53,7 +55,7 @@ export function DocumentFormPage({ mode, reconciliation }: DocumentFormPageProps
   });
 
   useEffect(() => {
-    if (existing && hydratedDocumentId.current !== existing.id) {
+    if (existing && hydratedDocument.current?.id !== existing.id) {
       form.reset({
         title: existing.title,
         description: existing.description ?? '',
@@ -65,7 +67,7 @@ export function DocumentFormPage({ mode, reconciliation }: DocumentFormPageProps
         documentType: existing.documentType,
         file: reconciliation?.file
       });
-      hydratedDocumentId.current = existing.id;
+      hydratedDocument.current = { id: existing.id, updatedAt: existing.updatedAt };
     }
   }, [existing, form, reconciliation]);
 
@@ -82,9 +84,13 @@ export function DocumentFormPage({ mode, reconciliation }: DocumentFormPageProps
   const mutation = useMutation({
     mutationFn: async (values: DocumentForm) => {
       const data = documentFormData(values);
-      if (reconciliation) {
-        data.append('expectedUpdatedAt', reconciliation.updatedAt);
-        if (reconciliation.hash && values.file === reconciliation.file) data.append('expectedContentHash', reconciliation.hash);
+      if (mode === 'create') {
+        uploadId.current ??= crypto.randomUUID();
+        data.append('uploadId', uploadId.current);
+      } else {
+        const updatedAt = reconciliation?.updatedAt ?? hydratedDocument.current?.updatedAt;
+        if (updatedAt) data.append('expectedUpdatedAt', updatedAt);
+        if (reconciliation?.hash && values.file === reconciliation.file) data.append('expectedContentHash', reconciliation.hash);
       }
       return mode === 'create'
         ? createDocument(data, setProgress)
@@ -101,6 +107,9 @@ export function DocumentFormPage({ mode, reconciliation }: DocumentFormPageProps
       else window.setTimeout(() => navigate('/admin/documents'), 600);
     },
     onError: (error) => {
+      if (mode === 'edit' && id && isApiError(error) && error.status === 409) {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.document(id) });
+      }
       if (isApiError(error) && hasValidationErrors(error.problem)) {
         for (const [propertyName, messages] of Object.entries(error.problem.errors)) {
           form.setError(fieldNameFromProblemDetails(propertyName) as keyof DocumentForm, {
@@ -116,7 +125,7 @@ export function DocumentFormPage({ mode, reconciliation }: DocumentFormPageProps
     return <LoadingState text="Завантажуємо матеріал…" />;
   }
 
-  if (mode === 'edit' && (documentQuery.isError || !existing)) {
+  if (mode === 'edit' && !existing) {
     const error = documentQuery.isError
       ? <ErrorState message={getApiErrorMessage(documentQuery.error, 'Не вдалося завантажити матеріал.')} />
       : <ErrorState title="Матеріал не знайдено" message="Можливо, його було видалено або посилання є неправильним." />;
@@ -124,19 +133,26 @@ export function DocumentFormPage({ mode, reconciliation }: DocumentFormPageProps
   }
 
   return (
-    <Box component="form" className="content-panel admin-form" onSubmit={form.handleSubmit((values) => {
-      if (!mutation.isPending) {
-        if (reconciliation && values.file && !window.confirm('Замінити файл цього матеріалу? Посилання на матеріал збережеться.')) return;
-        setProgress(0);
-        mutation.mutate(values);
+    <Box component="form" className="content-panel admin-form" onSubmit={form.handleSubmit(async (values) => {
+      if (submitting.current) return;
+      if (reconciliation && values.file && !window.confirm('Замінити файл цього матеріалу? Посилання на матеріал збережеться.')) return;
+      submitting.current = true;
+      setProgress(0);
+      try {
+        await mutation.mutateAsync(values);
+      } catch {
+        submitting.current = false;
       }
     })}>
       <Stack gap={2}>
         <Typography variant="h3">{mode === 'create' ? 'Новий матеріал' : 'Редагування матеріалу'}</Typography>
         {message && <Alert severity="success">{message}</Alert>}
         {message && <Alert severity="info">Індексація виконується окремо, коли RAG увімкнений. <Button component="a" href="/admin/assistant">Перевірити статус індексації</Button></Alert>}
-        {mutation.isError && <Alert severity="error">{reconciliation && isApiError(mutation.error) && mutation.error.status === 409
-          ? 'Матеріал змінився. Закрийте форму й запустіть звірку ще раз.' : getApiErrorMessage(mutation.error, 'Не вдалося зберегти матеріал.')}</Alert>}
+        {mutation.isError && <Alert severity="error">{isApiError(mutation.error) && mutation.error.status === 409
+          ? (reconciliation ? 'Матеріал змінився. Закрийте форму й запустіть звірку ще раз.'
+            : mode === 'edit' ? 'Матеріал змінився. Відкрийте форму заново, щоб отримати актуальну версію.'
+            : 'Це завантаження вже було збережено. Перевірте список матеріалів.')
+          : getApiErrorMessage(mutation.error, 'Не вдалося зберегти матеріал.')}</Alert>}
         {isTrainer && <Alert severity="info">Самодостатній HTML-файл у UTF-8, до {Math.round(maximumTrainerSize / 1024)} КБ. Зовнішні залежності не підтримуються. Зовнішні ресурси, мережа та сховище браузера недоступні.</Alert>}
         {mode === 'edit' && existing && <Button component="a" href={'/materials/' + existing.id} target="_blank" rel="noopener noreferrer">Переглянути збережений матеріал</Button>}
         {mode === 'edit' && existing && <Typography color="text.secondary">Поточний файл: {existing.originalFileName}</Typography>}
@@ -245,7 +261,7 @@ export function DocumentFormPage({ mode, reconciliation }: DocumentFormPageProps
         />
         {reconciliation && <Button type="button" disabled={mutation.isPending} onClick={reconciliation.onCancel}>Закрити</Button>}
         {mode === 'edit' && !selectedFile && (
-          <Button type="submit" variant="contained" disabled={mutation.isPending} sx={{ alignSelf: 'flex-start' }}>
+          <Button type="submit" variant="contained" disabled={mutation.isPending || mutation.isSuccess} sx={{ alignSelf: 'flex-start' }}>
             {mutation.isPending ? 'Зберігаємо…' : 'Зберегти зміни'}
           </Button>
         )}

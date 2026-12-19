@@ -3,10 +3,10 @@ import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import UploadFileIcon from '@mui/icons-material/UploadFile';
 import { Alert, Box, Button, CircularProgress, MenuItem, Stack, TextField, Typography } from '@mui/material';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { DragEvent, useEffect, useMemo, useState } from 'react';
+import { DragEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { analyzeMaterial } from '../../api/aiApi';
-import { getApiErrorMessage } from '../../api/apiErrors';
+import { getApiErrorMessage, isApiError } from '../../api/apiErrors';
 import { createDocument } from '../../api/documentsApi';
 import { documentTypeOptions } from '../../constants/documentTypes';
 import { schoolGrades } from '../../constants/grades';
@@ -46,6 +46,8 @@ export function AiMaterialFormPage() {
   const [values, setValues] = useState<Values>(() => initialDraft?.analysis ? valuesFromAnalysis(initialDraft.analysis) : emptyValues);
   const [analyzed, setAnalyzed] = useState(!!initialDraft?.analysis);
   const [fileError, setFileError] = useState('');
+  const uploadId = useRef<string | null>(null);
+  const publishing = useRef(false);
   const [successMessage, setSuccessMessage] = useState('');
   const previewUrl = useMemo(() => file?.type.startsWith('image/') && typeof URL.createObjectURL === 'function' ? URL.createObjectURL(file) : undefined, [file]);
   useEffect(() => () => { if (previewUrl && typeof URL.revokeObjectURL === 'function') URL.revokeObjectURL(previewUrl); }, [previewUrl]);
@@ -72,17 +74,30 @@ export function AiMaterialFormPage() {
       data.append('title', values.title); data.append('description', values.description);
       if (values.grade !== null) data.append('grade', String(values.grade));
       data.append('topic', values.topic); data.append('documentType', values.documentType); data.append('file', file!);
+      uploadId.current ??= crypto.randomUUID();
+      data.append('uploadId', uploadId.current);
       return createDocument(data);
     },
     onSuccess: async (_document, mode) => {
       await queryClient.invalidateQueries({ queryKey: ['documents'] });
       if (mode === 'next') {
+        uploadId.current = null;
+        publishing.current = false;
         setSuccessMessage('Матеріал успішно додано. Можна додати наступний.');
         setFile(undefined); setValues((current) => ({ ...current, title: '', description: '' }));
         setAnalyzed(false);
       } else navigate('/admin/documents', { state: { message: 'Матеріал успішно додано' } });
     }
   });
+  async function publishDraft(mode: 'finish' | 'next') {
+    if (publishing.current) return;
+    publishing.current = true;
+    try {
+      await publish.mutateAsync(mode);
+    } catch {
+      publishing.current = false;
+    }
+  }
   const canPublish = !!file && values.title.trim().length > 0 && values.title.length <= 200 &&
     values.topic.trim().length > 0 && values.topic.length <= 150 && values.description.length <= 2000 &&
     documentTypeOptions.some((option) => option.value === values.documentType) &&
@@ -96,7 +111,9 @@ export function AiMaterialFormPage() {
         <Typography color="text.secondary">Завантажте матеріал, і AI запропонує назву, клас, тему, тип та опис.</Typography>
         {analysis.isError && <Alert severity="error">{getApiErrorMessage(analysis.error, 'Не вдалося проаналізувати матеріал. Ви можете повторити спробу або заповнити поля вручну.')}</Alert>}
         {successMessage && <Alert severity="success">{successMessage}</Alert>}
-        {publish.isError && <Alert severity="error">{getApiErrorMessage(publish.error, 'Не вдалося зберегти матеріал.')}</Alert>}
+        {publish.isError && <Alert severity="error">{isApiError(publish.error) && publish.error.status === 409
+          ? 'Це завантаження вже було збережено. Перевірте список матеріалів.'
+          : getApiErrorMessage(publish.error, 'Не вдалося зберегти матеріал.')}</Alert>}
         <Box onDrop={onDrop} onDragOver={(event) => event.preventDefault()} sx={{ border: '2px dashed', borderColor: 'divider', borderRadius: 3, p: 3, textAlign: 'center' }}>
           {previewUrl && <Box component="img" src={previewUrl} alt="Попередній перегляд вибраного матеріалу" sx={{ maxHeight: 220, maxWidth: '100%', objectFit: 'contain', mb: 2 }} />}
           {file && !previewUrl && <Typography sx={{ mb: 1 }}>{file.name} · {formatFileSize(file.size)}</Typography>}
@@ -125,8 +142,8 @@ export function AiMaterialFormPage() {
             error={analyzed && !values.documentType} helperText={analyzed && !values.documentType ? 'Оберіть тип матеріалу' : undefined}>
             <MenuItem value="">Оберіть тип матеріалу</MenuItem>{documentTypeOptions.map((option) => <MenuItem key={option.value} value={option.value}>{option.label}</MenuItem>)}</TextField>
           <Stack direction={{ xs: 'column', sm: 'row' }} gap={1}>
-            <Button variant="contained" disabled={!canPublish || publish.isPending} onClick={() => publish.mutate('finish')}>{publish.isPending ? 'Публікуємо…' : 'Підтвердити та опублікувати'}</Button>
-            <Button variant="outlined" disabled={!canPublish || publish.isPending} onClick={() => publish.mutate('next')}>Опублікувати й додати наступний</Button>
+            <Button variant="contained" disabled={!canPublish || publish.isPending} onClick={() => void publishDraft('finish')}>{publish.isPending ? 'Публікуємо…' : 'Підтвердити та опублікувати'}</Button>
+            <Button variant="outlined" disabled={!canPublish || publish.isPending} onClick={() => void publishDraft('next')}>Опублікувати й додати наступний</Button>
           </Stack>
         </>}
       </Stack>

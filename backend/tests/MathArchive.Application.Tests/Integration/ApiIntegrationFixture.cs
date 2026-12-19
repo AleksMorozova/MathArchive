@@ -177,10 +177,19 @@ public sealed class ApiIntegrationFixture : IAsyncLifetime
         });
     }
 
+    public WebApplicationFactory<Program> CreateDocumentRaceFactory(
+        Microsoft.EntityFrameworkCore.Diagnostics.IInterceptor interceptor) =>
+        CreateFactory(ConnectionString, storageRoot, services =>
+            services.ConfigureDbContext<MathArchiveDbContext>(options => options.AddInterceptors(interceptor)),
+            applyMigrationsOnStartup: false);
+
     public WebApplicationFactory<Program> CreateFactoryWithConnectionString(string connectionString, string fileStorageRoot, bool applyMigrationsOnStartup = true)
     {
         return CreateFactory(connectionString, fileStorageRoot, applyMigrationsOnStartup: applyMigrationsOnStartup);
     }
+
+    public WebApplicationFactory<Program> CreateDiagnosticFactory() =>
+        CreateFactory(ConnectionString, storageRoot, applyMigrationsOnStartup: false);
 
     private WebApplicationFactory<Program> Factory => factory ?? throw new InvalidOperationException("Fixture is not initialized.");
 

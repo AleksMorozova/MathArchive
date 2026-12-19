@@ -589,6 +589,13 @@ public sealed class DocumentApiIntegrationTests(ApiIntegrationFixture fixture) :
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
         Assert.Null(await fixture.FindDocumentAsync(document.Id));
         Assert.True(storage.DeleteWasAttempted);
+        Assert.Single(Directory.EnumerateFiles(fixture.StorageRoot));
+
+        using var recovery = await fixture.CreateAuthorizedClientAsync();
+        using var cleanup = await recovery.PostAsJsonAsync("/api/admin/storage/cleanup-orphans",
+            new { confirmation = "DELETE ORPHANS" });
+        Assert.Equal(HttpStatusCode.OK, cleanup.StatusCode);
+        Assert.Empty(Directory.EnumerateFiles(fixture.StorageRoot));
     }
 
     private async Task<HttpClient> CreateAuthorizedClientAsync(WebApplicationFactory<Program> factory)

@@ -12,6 +12,7 @@ using MathArchive.Infrastructure.Auth;
 using MathArchive.Infrastructure.Ai;
 using MathArchive.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.Net.Http.Headers;
@@ -27,7 +28,19 @@ if (args is ["hash-password", var password])
     return;
 }
 
-var builder = WebApplication.CreateBuilder(args);
+var migrateLocalDatabase = args is ["migrate-local-database"];
+var builder = WebApplication.CreateBuilder(migrateLocalDatabase ? [] : args);
+var localReplicas = builder.Environment.IsEnvironment("LocalReplicas");
+var localDevelopment = builder.Environment.IsDevelopment() || localReplicas;
+var instanceId = localReplicas ? builder.Configuration["LocalReplicas:InstanceId"] : null;
+if (migrateLocalDatabase && !localReplicas)
+{
+    throw new InvalidOperationException("migrate-local-database requires the LocalReplicas environment.");
+}
+if (localReplicas && !migrateLocalDatabase && string.IsNullOrWhiteSpace(instanceId))
+{
+    throw new InvalidOperationException("LocalReplicas:InstanceId is required for each API replica.");
+}
 
 var renderPort = Environment.GetEnvironmentVariable("PORT");
 var aspNetCoreUrls = Environment.GetEnvironmentVariable("ASPNETCORE_URLS");
@@ -40,7 +53,7 @@ else if (string.IsNullOrWhiteSpace(aspNetCoreUrls))
     builder.WebHost.UseUrls("http://0.0.0.0:5293");
 }
 
-var allowedOrigins = GetAllowedOrigins(builder.Configuration, builder.Environment.IsDevelopment());
+var allowedOrigins = GetAllowedOrigins(builder.Configuration, localDevelopment);
 if (!builder.Environment.IsDevelopment() && allowedOrigins.Count == 0)
 {
     throw new InvalidOperationException("AllowedOrigins must contain at least one production frontend origin.");
@@ -54,7 +67,7 @@ if (!string.IsNullOrWhiteSpace(trainerOrigin))
     var normalized = NormalizeOrigin(trainerOrigin)!;
     var uri = new Uri(normalized);
     if (uri.UserInfo.Length > 0 || uri.Fragment.Length > 0 ||
-        (uri.Scheme != "https" && !builder.Environment.IsDevelopment()) ||
+        (uri.Scheme != "https" && !localDevelopment) ||
         allowedOrigins.Any(x => new Uri(x).Host.Equals(uri.Host, StringComparison.OrdinalIgnoreCase)))
         throw new InvalidOperationException("Trainers:ContentOrigin must be a separate cookieless HTTPS host, different from the frontend.");
     builder.Configuration["Trainers:ContentOrigin"] = normalized;
@@ -63,9 +76,12 @@ if (!string.IsNullOrWhiteSpace(trainerOrigin))
 builder.Services.Configure<MathArchive.Application.Documents.TrainerOptions>(builder.Configuration.GetSection("Trainers"));
 builder.Services.AddOptions<MathArchive.Application.Documents.TrainerOptions>()
     .Validate(x => x.MaximumFileSize is > 0 and <= 20 * 1024 * 1024, "Trainer maximum file size must be between 1 byte and 20 MiB.").ValidateOnStart();
-builder.Services.AddSingleton(services => new MathArchive.Api.TrainerResponsePolicy(GetAllowedOrigins(services.GetRequiredService<IConfiguration>(), builder.Environment.IsDevelopment())));
+builder.Services.AddSingleton(services => new MathArchive.Api.TrainerResponsePolicy(GetAllowedOrigins(services.GetRequiredService<IConfiguration>(), localDevelopment)));
 builder.Services.AddApplication();
-builder.Services.AddInfrastructure(builder.Configuration);
+var diagnoseCreates = MathArchive.Api.CreateDiagnostics.Enabled(builder.Environment, builder.Configuration);
+if (diagnoseCreates)
+    builder.Services.AddScoped<MathArchive.Application.Documents.ICreateDiagnostics, MathArchive.Api.CreateDiagnostics>();
+builder.Services.AddInfrastructure(builder.Configuration, runHostedServices: !localReplicas);
 
 builder.Services.Configure<ForwardedHeadersOptions>(options =>
 {
@@ -87,7 +103,7 @@ builder.Services.AddCors(options =>
 {
     options.AddPolicy("Frontend", policy =>
     {
-        if (builder.Environment.IsDevelopment())
+        if (localDevelopment)
         {
             policy.SetIsOriginAllowed(origin =>
                 allowedOrigins.Contains(origin.TrimEnd('/'), StringComparer.OrdinalIgnoreCase) ||
@@ -100,7 +116,7 @@ builder.Services.AddCors(options =>
 
         policy.WithMethods("GET", "POST", "PUT", "DELETE", "OPTIONS")
             .WithHeaders(HeaderNames.Authorization, HeaderNames.ContentType, "X-Attempt-Token", "X-Student-Request").AllowCredentials()
-            .WithExposedHeaders("Content-Disposition");
+            .WithExposedHeaders(localReplicas ? ["Content-Disposition", "X-Instance-Id"] : ["Content-Disposition"]);
     });
 });
 
@@ -160,7 +176,7 @@ builder.Services
     });
 
 builder.Services.AddSingleton<GoogleStudentFlowStore>();
-builder.Services.AddStudentAuthentication(builder.Configuration, builder.Environment.IsDevelopment());
+builder.Services.AddStudentAuthentication(builder.Configuration, localDevelopment);
 builder.Services.AddAuthorization(options =>
 {
     options.AddPolicy("AdminOnly", policy => policy.RequireRole("Admin"));
@@ -238,7 +254,7 @@ if (builder.Environment.IsDevelopment())
 
 var app = builder.Build();
 
-if (builder.Configuration.GetValue("Database:ApplyMigrationsOnStartup", true))
+if (migrateLocalDatabase || (!localReplicas && builder.Configuration.GetValue("Database:ApplyMigrationsOnStartup", true)))
 {
     var migrationLogger = app.Services
         .GetRequiredService<ILoggerFactory>()
@@ -250,7 +266,30 @@ if (builder.Configuration.GetValue("Database:ApplyMigrationsOnStartup", true))
         app.Lifetime.ApplicationStopping);
 }
 
+if (migrateLocalDatabase)
+{
+    await using (app)
+    {
+        // Initialize the shared student-cookie key ring before any replica starts.
+        var provider = app.Services.GetRequiredService<IDataProtectionProvider>();
+        _ = provider.CreateProtector("MathArchive.LocalReplicas").Protect("startup");
+    }
+    return;
+}
+
 app.UseForwardedHeaders();
+if (instanceId is not null)
+{
+    app.Use(async (context, next) =>
+    {
+        context.Response.OnStarting(() =>
+        {
+            context.Response.Headers["X-Instance-Id"] = instanceId;
+            return Task.CompletedTask;
+        });
+        await next();
+    });
+}
 app.UseExceptionHandler();
 // The content hostname exposes only trainers, never login, cookies, or application APIs.
 app.Use(async (context, next) => {
@@ -273,7 +312,7 @@ if (app.Environment.IsDevelopment())
 
 app.UseCors("Frontend");
 
-if (!app.Environment.IsDevelopment())
+if (!localDevelopment)
 {
     app.UseHttpsRedirection();
 }
@@ -281,6 +320,7 @@ if (!app.Environment.IsDevelopment())
 app.UseAuthentication();
 app.UseAuthorization();
 app.UseRateLimiter();
+if (diagnoseCreates) app.Use(MathArchive.Api.CreateDiagnostics.InvokeAsync);
 // A non-simple header and exact trusted Origin are required for cookie-authenticated writes,
 // including login/registration. Ordinary forms and untrusted cross-origin fetches cannot satisfy this.
 app.Use(async (context, next) => {
@@ -291,7 +331,7 @@ app.Use(async (context, next) => {
     if (studentWrite && context.Request.Method is not ("GET" or "HEAD" or "OPTIONS")) {
         var origin = context.Request.Headers.Origin.ToString().TrimEnd('/');
         var trusted = allowedOrigins.Contains(origin, StringComparer.OrdinalIgnoreCase) ||
-            (app.Environment.IsDevelopment() && IsLoopbackOrigin(origin));
+            (localDevelopment && IsLoopbackOrigin(origin));
         if (context.Request.Headers["X-Student-Request"] != "1" || !trusted) {
             await Results.Problem(statusCode: 403, detail: "Неприпустиме джерело запиту. Оновіть сторінку.").ExecuteAsync(context); return;
         }

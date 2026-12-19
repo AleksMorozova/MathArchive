@@ -1,3 +1,5 @@
+using System.Data;
+using Npgsql;
 using MathArchive.Application.Common;
 using MathArchive.Application.Documents;
 using MathArchive.Domain.Documents;
@@ -5,7 +7,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace MathArchive.Infrastructure.Persistence;
 
-public sealed class DocumentRepository(MathArchiveDbContext dbContext) : IDocumentRepository
+public sealed class DocumentRepository(MathArchiveDbContext dbContext, ICreateDiagnostics? diagnostics = null) : IDocumentRepository
 {
     public async Task<PagedResult<Document>> SearchAsync(DocumentQueryParameters parameters, CancellationToken cancellationToken)
     {
@@ -135,13 +137,14 @@ public sealed class DocumentRepository(MathArchiveDbContext dbContext) : IDocume
     public Task<Dictionary<Guid, Document>> GetArchiveDocumentsAsync(Guid[] ids, CancellationToken ct) =>
         dbContext.Documents.AsNoTracking().Where(x => ids.Contains(x.Id)).ToDictionaryAsync(x => x.Id, ct);
 
-    public async Task<IReadOnlyList<ReconciliationMaterial>> GetReconciliationScopeAsync(int?[] grades, CancellationToken ct)
+    public async Task<IReadOnlyList<ReconciliationMaterial>> GetReconciliationScopeAsync(int?[] grades, CancellationToken ct, long? includeUnhashedSize = null)
     {
         var numbered = grades.OfType<int>().ToArray();
         var general = grades.Contains(null);
         return await ProjectReconciliation(dbContext.Documents.Where(x =>
             (general && x.Grade == null) || (x.Grade.HasValue && numbered.Contains(x.Grade.Value)) ||
-            x.TrainerGrades.Any(grade => numbered.Contains(grade)))).ToListAsync(ct);
+            x.TrainerGrades.Any(grade => numbered.Contains(grade)) ||
+            (includeUnhashedSize.HasValue && x.ContentHash == null && x.FileSize == includeUnhashedSize))).ToListAsync(ct);
     }
 
     private static IQueryable<ReconciliationMaterial> ProjectReconciliation(IQueryable<Document> query) =>
@@ -160,6 +163,53 @@ public sealed class DocumentRepository(MathArchiveDbContext dbContext) : IDocume
     public async Task<bool> TrySetContentHashAsync(HashBackfillItem item, string hash, CancellationToken ct) =>
         await dbContext.Documents.Where(x => x.Id == item.Id && x.StoredFileName == item.StoredFileName && x.ContentHash == null)
             .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.ContentHash, hash), ct) == 1;
+
+    public async Task WithStoredFileLockAsync(string storedFileName, Func<Task> operation, CancellationToken ct)
+    {
+        var commitStarted = false;
+        try
+        {
+            await using var transaction = await dbContext.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
+            await dbContext.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT pg_advisory_xact_lock(12001, hashtext({storedFileName.ToUpperInvariant()}))", ct);
+            await operation();
+            if (diagnostics is not null) await diagnostics.PauseAsync(CreateCheckpoint.BeforeTransactionCommit);
+            ct.ThrowIfCancellationRequested();
+
+            // A transport failure after this point can leave a committed reference.
+            diagnostics?.Record("CommitStarted");
+            commitStarted = true;
+            await transaction.CommitAsync(CancellationToken.None);
+            diagnostics?.Record("CommitCompleted");
+            if (diagnostics is not null) await diagnostics.PauseAsync(CreateCheckpoint.AfterTransactionCommit);
+        }
+        catch (Exception exception) when (commitStarted)
+        {
+            throw new DocumentCommitUnknownException(exception);
+        }
+    }
+
+    public Task LockReviewedUploadAsync(string hash, string fileName, CancellationToken ct) =>
+        dbContext.Database.ExecuteSqlInterpolatedAsync($"""
+            SELECT pg_advisory_xact_lock(12002, keys.lock_id)
+            FROM (
+                SELECT DISTINCT lock_id
+                FROM (VALUES (hashtext('hash:' || {hash})), (hashtext('name:' || {fileName}))) AS identities(lock_id)
+                ORDER BY lock_id
+            ) AS keys
+            """, ct);
+
+    public async Task<bool> IsStoredFileReferencedAsync(string storedFileName, CancellationToken ct)
+    {
+        var names = await dbContext.Documents.Select(x => x.StoredFileName).ToListAsync(ct);
+        return names.Contains(storedFileName, StringComparer.OrdinalIgnoreCase);
+    }
+
+    public async Task RecordDownloadAsync(Document document, CancellationToken ct)
+    {
+        await dbContext.Documents.Where(x => x.Id == document.Id)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.DownloadCount, x => x.DownloadCount + 1), ct);
+    }
 
     public void Add(Document document)
     {
@@ -194,7 +244,18 @@ public sealed class DocumentRepository(MathArchiveDbContext dbContext) : IDocume
                 state.ExtractionError = null;
             }
         }
-        await dbContext.SaveChangesAsync(cancellationToken);
+        try
+        {
+            await dbContext.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException exception) when (
+            exception.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation } postgres)
+        {
+            if (postgres.ConstraintName == "pk_documents" && changed.Any(entry => entry.State == EntityState.Added))
+                throw new MaterialChangedException();
+
+            throw new InvalidOperationException("An unexpected constraint rejected a document write.", exception);
+        }
     }
 
     private static string EscapeLikePattern(string value)

@@ -461,6 +461,19 @@ public sealed class DocumentServiceTests
             return Task.FromResult<IReadOnlyList<string>>(["Алгебра"]);
         }
 
+        public Task WithStoredFileLockAsync(string storedFileName, Func<Task> operation, CancellationToken ct) => operation();
+
+        public Task LockReviewedUploadAsync(string hash, string fileName, CancellationToken ct) => Task.CompletedTask;
+
+        public Task<bool> IsStoredFileReferencedAsync(string storedFileName, CancellationToken ct) =>
+            Task.FromResult(Documents.Any(document => document.StoredFileName == storedFileName));
+
+        public Task RecordDownloadAsync(Document document, CancellationToken ct)
+        {
+            document.IncrementDownloadCount();
+            return SaveChangesAsync(ct);
+        }
+
         public void Add(Document document)
         {
             pendingAdds.Add(document);

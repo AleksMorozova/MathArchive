@@ -20,12 +20,17 @@ public interface IDocumentRepository
         long[] sizes, CancellationToken ct) => throw new NotSupportedException();
     Task<Dictionary<Guid, Document>> GetArchiveDocumentsAsync(Guid[] ids, CancellationToken ct)
         => throw new NotSupportedException();
-    Task<IReadOnlyList<ReconciliationMaterial>> GetReconciliationScopeAsync(int?[] grades, CancellationToken ct)
+    Task<IReadOnlyList<ReconciliationMaterial>> GetReconciliationScopeAsync(int?[] grades, CancellationToken ct, long? includeUnhashedSize = null)
         => throw new NotSupportedException();
     Task<IReadOnlyList<HashBackfillItem>> GetUnhashedFilesAsync(Guid? after, int limit, CancellationToken ct)
         => throw new NotSupportedException();
     Task<bool> TrySetContentHashAsync(HashBackfillItem item, string hash, CancellationToken ct)
         => throw new NotSupportedException();
+
+    Task WithStoredFileLockAsync(string storedFileName, Func<Task> operation, CancellationToken ct);
+    Task LockReviewedUploadAsync(string hash, string fileName, CancellationToken ct);
+    Task<bool> IsStoredFileReferencedAsync(string storedFileName, CancellationToken ct);
+    Task RecordDownloadAsync(Document document, CancellationToken ct);
 
     void Add(Document document);
 

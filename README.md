@@ -125,6 +125,8 @@ This is the local development path. Production uses a Render Persistent Disk mou
 
 ## Local Development
 
+For integration tests against three API processes, use the [local replica profile](docs/local-scale.md).
+
 ### 1. Start PostgreSQL
 
 ```powershell
@@ -330,7 +332,7 @@ The admin list reuses this endpoint with `sort=CreatedAtDescending` and class/da
 
 Analytics event types are `SiteVisit`, `DocumentPreview`, and `DocumentDownload`. New events authenticated with the `Admin` role are acknowledged but excluded from persistence and reports. The admin report returns `summary.documentDownloads` and per-document `downloadCount`, counting MathArchive file-open/download actions, not browser PDF-viewer activity. These period-filtered analytics counts are separate from the existing document metadata `downloadCount`, which increments only through the backend `/download` operation. Embedded previews use `/preview` and do not increment that counter.
 
-See the [analytics guide](docs/analytics.md) for tracking, privacy, date boundaries, migrations, and tests, and the [storage audit guide](docs/course-project/README.md) for reconciliation and cleanup.
+See the [analytics guide](docs/analytics.md) for tracking, privacy, date boundaries, migrations, and tests, and the [storage audit guide](docs/course-project/README.md) for reconciliation and cleanup. See [document persistence and retries](docs/document-persistence.md) for concurrency, upload retry IDs, and deployment guidance.
 
 ### Comparing a local folder
 

@@ -16,7 +16,7 @@ namespace MathArchive.Infrastructure;
 
 public static class DependencyInjection
 {
-    public static IServiceCollection AddInfrastructure(this IServiceCollection services, IConfiguration configuration)
+    public static IServiceCollection AddInfrastructure(this IServiceCollection services, IConfiguration configuration, bool runHostedServices = true)
     {
         services.Configure<LocalStorageOptions>(configuration.GetSection("FileStorage"));
         services.Configure<AdminOptions>(configuration.GetSection("Admin"));
@@ -31,7 +31,6 @@ public static class DependencyInjection
         services.Configure<AssistantOptions>(configuration.GetSection("Assistant"));
         services.AddSingleton<IAssistantStore, AssistantStore>();
         services.AddSingleton<AssistantAdmission>();
-        services.AddHostedService<AssistantAuditRetention>();
         services.AddSingleton<RagIndexLock>();
         services.AddScoped<PaidAiService>();
         services.AddScoped<SearchAgent>();
@@ -41,7 +40,6 @@ public static class DependencyInjection
         services.AddScoped<AssistantOrchestrator>();
         services.AddScoped<IRagSearchService, RagSearchService>();
         services.AddScoped<IRagIndexer, RagIndexer>();
-        services.AddHostedService<RagPendingIndexer>();
         services.AddHttpClient<OpenAiAssistantProvider>(client =>
         {
             client.BaseAddress = new Uri("https://api.openai.com/v1/");
@@ -54,7 +52,6 @@ public static class DependencyInjection
         services.AddScoped<MathArchive.Application.Testing.ITestingRepository, MathArchive.Infrastructure.Testing.TestingRepository>();
         services.AddScoped<MathArchive.Application.Analytics.IAnalyticsRepository, AnalyticsRepository>();
         services.AddScoped<IAiUsageRepository, AiUsageRepository>();
-        services.AddHostedService<AiUsageCostBackfillService>();
         services.AddHttpClient<IOpenAiMaterialClient, OpenAiMaterialClient>(client =>
         {
             client.BaseAddress = new Uri("https://api.openai.com/v1/");
@@ -79,7 +76,13 @@ public static class DependencyInjection
         services.AddSingleton<AdminPasswordHasher>();
         services.AddScoped<JwtTokenService>();
         services.AddScoped<AdminAuthenticationService>();
-        services.AddHostedService<DevelopmentSeedData>();
+        if (runHostedServices)
+        {
+            services.AddHostedService<AssistantAuditRetention>();
+            services.AddHostedService<RagPendingIndexer>();
+            services.AddHostedService<AiUsageCostBackfillService>();
+            services.AddHostedService<DevelopmentSeedData>();
+        }
 
         return services;
     }

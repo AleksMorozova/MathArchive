@@ -55,9 +55,9 @@ The course-project documentation lists full verification commands, but the prese
 
 ## 7. Safe orphan deletion
 
-`DeleteOrphansAsync` first creates an audit and then calls `GetStorageReferencesAsync` again immediately before each `DeleteAsync`. A candidate that became referenced is skipped and logged structurally. Cleanup does not accept a filename or path from the client and does not change database rows, missing records, or size-mismatched referenced files.
+`DeleteOrphansAsync` builds an audit, then acquires the same PostgreSQL lock used by document persistence for each candidate object name. Under that lock it checks the current references and skips a candidate that became referenced. Upload and replacement also check that the staged object exists under the lock before committing. Cleanup accepts a confirmation phrase and derives all target names from the audit.
 
-A small check/delete race remains because the filesystem and PostgreSQL do not share a transaction. This is a documented limitation for MathArchive; preserving valid referenced content remains the priority.
+See [document persistence and retries](../document-persistence.md) for the transaction boundaries and recovery behavior.
 
 ## 8. Administrative authorization
 

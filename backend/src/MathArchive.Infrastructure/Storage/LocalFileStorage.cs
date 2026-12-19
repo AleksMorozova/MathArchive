@@ -1,3 +1,4 @@
+using MathArchive.Application.Documents;
 using System.Buffers;
 using System.Security.Cryptography;
 using MathArchive.Application.Files;
@@ -8,7 +9,8 @@ namespace MathArchive.Infrastructure.Storage;
 
 public sealed class LocalFileStorage(
     IOptions<LocalStorageOptions> options,
-    ILogger<LocalFileStorage> logger) : IFileStorage
+    ILogger<LocalFileStorage> logger,
+    ICreateDiagnostics? diagnostics = null) : IFileStorage
 {
     private readonly string rootPath = Path.GetFullPath(options.Value.RootPath);
 
@@ -20,10 +22,13 @@ public sealed class LocalFileStorage(
         var storedFileName = $"{Guid.NewGuid():N}{extension}";
         var targetPath = GetSafePath(storedFileName);
 
+        var ownsTarget = false;
         try
         {
-            await using var target = new FileStream(targetPath, FileMode.Create, FileAccess.Write,
+            await using var target = new FileStream(targetPath, FileMode.CreateNew, FileAccess.Write,
                 FileShare.None, 81920, useAsync: true);
+            ownsTarget = true;
+            diagnostics?.Record("HashStarted", storedName: storedFileName);
             using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
             var buffer = ArrayPool<byte>.Shared.Rent(81920);
             try
@@ -35,8 +40,10 @@ public sealed class LocalFileStorage(
                     hash.AppendData(buffer.AsSpan(0, read));
                 }
                 cancellationToken.ThrowIfCancellationRequested();
-                return new StoredFileResult(Path.GetFileName(originalFileName), storedFileName, contentType,
+                var result = new StoredFileResult(Path.GetFileName(originalFileName), storedFileName, contentType,
                     target.Length, Convert.ToHexString(hash.GetHashAndReset()));
+                diagnostics?.Record("HashCompleted");
+                return result;
             }
             finally
             {
@@ -47,9 +54,11 @@ public sealed class LocalFileStorage(
         {
             try
             {
-                if (File.Exists(targetPath))
+                if (ownsTarget)
                 {
+                    diagnostics?.Record("PartialCleanupStarted");
                     File.Delete(targetPath);
+                    diagnostics?.Record("PartialCleanupCompleted");
                 }
             }
             catch (Exception cleanupException)
@@ -68,16 +77,24 @@ public sealed class LocalFileStorage(
     public Task<Stream?> TryOpenReadAsync(string storedFileName, CancellationToken cancellationToken)
     {
         var path = GetSafePath(storedFileName);
-        if (!File.Exists(path))
+        cancellationToken.ThrowIfCancellationRequested();
+        try
+        {
+            return Task.FromResult<Stream?>(new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete));
+        }
+        catch (FileNotFoundException)
         {
             return Task.FromResult<Stream?>(null);
         }
-
-        return Task.FromResult<Stream?>(File.OpenRead(path));
+        catch (DirectoryNotFoundException)
+        {
+            return Task.FromResult<Stream?>(null);
+        }
     }
 
     public Task DeleteAsync(string storedFileName, CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var path = GetSafePath(storedFileName);
         if (File.Exists(path))
         {

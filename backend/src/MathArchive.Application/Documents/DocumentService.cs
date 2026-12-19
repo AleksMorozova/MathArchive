@@ -14,7 +14,8 @@ public sealed class DocumentService(
     IValidator<DocumentMetadata> metadataValidator,
     IValidator<UploadedFile> fileValidator,
     ILogger<DocumentService> logger,
-    Microsoft.Extensions.Options.IOptions<TrainerOptions>? trainerOptions = null)
+    Microsoft.Extensions.Options.IOptions<TrainerOptions>? trainerOptions = null,
+    ICreateDiagnostics? diagnostics = null)
 {
     public async Task<PagedResult<DocumentDto>> SearchAsync(DocumentQueryParameters parameters, CancellationToken cancellationToken)
     {
@@ -94,53 +95,66 @@ public sealed class DocumentService(
 
     public async Task<DocumentDto> CreateAsync(CreateDocumentCommand command, CancellationToken cancellationToken)
     {
+        if (command.UploadId == Guid.Empty)
+            throw new ValidationException([new ValidationFailure("UploadId", "Upload ID must be a non-empty UUID.")]);
+
         await metadataValidator.ValidateAndThrowAsync(command.Metadata, cancellationToken);
+        diagnostics?.Record("FileValidationStarted");
         await fileValidator.ValidateAndThrowAsync(command.File, cancellationToken);
 
         using var trainerFile = await TrainerHtml.ValidateAsync(command.Metadata.DocumentType, command.File, cancellationToken, trainerOptions?.Value.MaximumFileSize ?? TrainerHtml.MaximumSize);
         var file = trainerFile is null ? command.File : command.File with { Stream = trainerFile, ContentType = "text/html; charset=utf-8" };
+        diagnostics?.Record("FileValidationCompleted");
+        if (diagnostics is not null) await diagnostics.PauseAsync(CreateCheckpoint.BeforeFileStorage);
+        diagnostics?.Record("StorageStarted");
         var storedFile = await fileStorage.SaveAsync(file.Stream, file.FileName, file.ContentType, cancellationToken);
-        Document document;
-        try
+        diagnostics?.Record("StorageCompleted", storedName: storedFile.StoredFileName, bytes: storedFile.FileSize);
+        if (diagnostics is not null) await diagnostics.PauseAsync(CreateCheckpoint.AfterFileStorage);
+        var document = new Document(
+            command.Metadata.Title,
+            command.Metadata.Description,
+            command.Metadata.DocumentType == DocumentType.InteractiveTrainer ? command.Metadata.TrainerGrades!.Min() : command.Metadata.Grade,
+            command.Metadata.Topic,
+            command.Metadata.DocumentType,
+            storedFile.OriginalFileName,
+            storedFile.StoredFileName,
+            storedFile.ContentType,
+            storedFile.FileSize,
+            AtDatabasePrecision(clock.UtcNow), storedFile.ContentHash, command.UploadId);
+
+        document.SetTrainerGrades(command.Metadata.TrainerGrades);
+        document.SetTrainerPublished(command.Metadata.TrainerPublished);
+        diagnostics?.Record("DocumentPrepared", document.Id);
+        await PersistNewFileAsync(storedFile, async () =>
         {
             if (command.ExpectedContentHash is { } expectedHash)
             {
+                diagnostics?.Record("DuplicateCheckStarted");
                 EnsureExpectedHash(storedFile, expectedHash);
-                var candidates = await documentRepository.FindReconciliationMaterialsAsync(
-                    [storedFile.ContentHash!], [storedFile.OriginalFileName.ToLowerInvariant()],
-                    [storedFile.FileSize], cancellationToken);
+                var name = storedFile.OriginalFileName.ToUpperInvariant();
+                await documentRepository.LockReviewedUploadAsync(storedFile.ContentHash!, name, cancellationToken);
                 var grades = command.Metadata.DocumentType == DocumentType.InteractiveTrainer
                     ? command.Metadata.TrainerGrades!.Select(x => (int?)x).ToArray() : [command.Metadata.Grade];
+                var candidates = await documentRepository.GetReconciliationScopeAsync(
+                    grades, cancellationToken, includeUnhashedSize: storedFile.FileSize);
                 if (candidates.Any(candidate =>
                     (candidate.Hash is null && candidate.Size == storedFile.FileSize) ||
-                    (grades.Any(candidate.IsInGrade) &&
-                        (candidate.Hash == storedFile.ContentHash ||
-                            string.Equals(candidate.FileName, storedFile.OriginalFileName, StringComparison.OrdinalIgnoreCase)))))
+                    candidate.Hash == storedFile.ContentHash ||
+                    string.Equals(candidate.FileName, storedFile.OriginalFileName, StringComparison.OrdinalIgnoreCase)))
+                {
+                    diagnostics?.Record("DuplicateFound");
                     throw new MaterialChangedException();
+                }
+                diagnostics?.Record("DuplicateCheckCompleted");
             }
-            document = new Document(
-                command.Metadata.Title,
-                command.Metadata.Description,
-                command.Metadata.DocumentType == DocumentType.InteractiveTrainer ? command.Metadata.TrainerGrades!.Min() : command.Metadata.Grade,
-                command.Metadata.Topic,
-                command.Metadata.DocumentType,
-                storedFile.OriginalFileName,
-                storedFile.StoredFileName,
-                storedFile.ContentType,
-                storedFile.FileSize,
-                clock.UtcNow, storedFile.ContentHash);
 
-            document.SetTrainerGrades(command.Metadata.TrainerGrades);
-            document.SetTrainerPublished(command.Metadata.TrainerPublished);
+            if (diagnostics is not null) await diagnostics.PauseAsync(CreateCheckpoint.BeforeDatabasePersistence);
+            diagnostics?.Record("DatabasePersistenceStarted");
             documentRepository.Add(document);
             await documentRepository.SaveChangesAsync(cancellationToken);
-
-        }
-        catch (Exception exception)
-        {
-            await TryDeleteCompensationAsync(storedFile.StoredFileName, "created material file after database persistence failed", exception);
-            throw;
-        }
+            diagnostics?.Record("DatabasePersistenceCompleted");
+            if (diagnostics is not null) await diagnostics.PauseAsync(CreateCheckpoint.AfterDatabasePersistence);
+        }, cancellationToken);
 
         // The repository commits Pending together with the material. The hosted indexer
         // processes it independently, so paid AI work never delays or undoes an upload.
@@ -174,45 +188,31 @@ public sealed class DocumentService(
             replacementFile = await fileStorage.SaveAsync(trainerFile ?? command.ReplacementFile.Stream, command.ReplacementFile.FileName, trainerFile is null ? command.ReplacementFile.ContentType : "text/html; charset=utf-8", cancellationToken);
         }
 
-        try
+        async Task PersistUpdateAsync()
         {
             if (command.ExpectedContentHash is { } expectedHash)
                 EnsureExpectedHash(replacementFile, expectedHash);
 
-            document.UpdateMetadata(command.Metadata.Title, command.Metadata.Description, command.Metadata.DocumentType == DocumentType.InteractiveTrainer ? command.Metadata.TrainerGrades!.Min() : command.Metadata.Grade, command.Metadata.Topic, command.Metadata.DocumentType, clock.UtcNow);
+            var now = AtDatabasePrecision(clock.UtcNow);
+            var updatedAt = now > document.UpdatedAt ? now : AtDatabasePrecision(document.UpdatedAt).AddTicks(10);
+            document.UpdateMetadata(command.Metadata.Title, command.Metadata.Description, command.Metadata.DocumentType == DocumentType.InteractiveTrainer ? command.Metadata.TrainerGrades!.Min() : command.Metadata.Grade, command.Metadata.Topic, command.Metadata.DocumentType, updatedAt);
             document.SetTrainerGrades(command.Metadata.TrainerGrades);
             document.SetTrainerPublished(command.Metadata.TrainerPublished);
 
             if (replacementFile is not null)
             {
-                document.ReplaceFile(replacementFile.OriginalFileName, replacementFile.StoredFileName, replacementFile.ContentType, replacementFile.FileSize, clock.UtcNow, replacementFile.ContentHash);
+                document.ReplaceFile(replacementFile.OriginalFileName, replacementFile.StoredFileName, replacementFile.ContentType, replacementFile.FileSize, updatedAt, replacementFile.ContentHash);
             }
 
             await documentRepository.SaveChangesAsync(cancellationToken);
         }
-        catch (Exception exception)
-        {
-            if (replacementFile is not null)
-            {
-                await TryDeleteCompensationAsync(replacementFile.StoredFileName, "replacement material file after database update failed", exception);
-            }
 
-            throw;
-        }
-
-        if (replacementFile is not null)
+        if (replacementFile is null)
+            await PersistUpdateAsync();
+        else
         {
-            try
-            {
-                await fileStorage.DeleteAsync(oldStoredFileName, CancellationToken.None);
-            }
-            catch (Exception exception)
-            {
-                logger.LogWarning(
-                    exception,
-                    "Old material file cleanup failed after document {DocumentId} was updated to a replacement file.",
-                    document.Id);
-            }
+            await PersistNewFileAsync(replacementFile, PersistUpdateAsync, cancellationToken);
+            await TryDeleteUnreferencedAsync(oldStoredFileName, document.Id);
         }
 
         return DocumentMapper.ToDto(document);
@@ -230,18 +230,7 @@ public sealed class DocumentService(
         documentRepository.Remove(document);
         await documentRepository.SaveChangesAsync(cancellationToken);
 
-        try
-        {
-            await fileStorage.DeleteAsync(storedFileName, CancellationToken.None);
-        }
-        catch (Exception exception)
-        {
-            logger.LogWarning(
-                exception,
-                "Material file cleanup failed after document {DocumentId} was deleted from the database.",
-                id);
-        }
-
+        await TryDeleteUnreferencedAsync(storedFileName, id);
         return true;
     }
 
@@ -257,13 +246,27 @@ public sealed class DocumentService(
 
     private async Task<DocumentDownload?> PrepareFileAsync(Guid id, bool incrementDownloadCount, CancellationToken cancellationToken, bool includeUnpublished)
     {
-        var document = await documentRepository.GetByIdAsync(id, track: incrementDownloadCount, cancellationToken);
+        var document = await documentRepository.GetByIdAsync(id, track: false, cancellationToken);
         if (document is null || (!includeUnpublished && document.DocumentType == DocumentType.InteractiveTrainer && !document.TrainerPublished))
         {
             return null;
         }
 
         var stream = await fileStorage.TryOpenReadAsync(document.StoredFileName, cancellationToken);
+        if (stream is null)
+        {
+            // The file may have been replaced between reading metadata and opening it.
+            var current = await documentRepository.GetByIdAsync(id, track: false, cancellationToken);
+            if (current is null || (!includeUnpublished && current.DocumentType == DocumentType.InteractiveTrainer && !current.TrainerPublished))
+                return null;
+
+            if (current.StoredFileName != document.StoredFileName)
+            {
+                document = current;
+                stream = await fileStorage.TryOpenReadAsync(document.StoredFileName, cancellationToken);
+            }
+        }
+
         if (stream is null)
         {
             logger.LogWarning("Material file is missing for document {DocumentId}.", document.Id);
@@ -274,8 +277,7 @@ public sealed class DocumentService(
         {
             if (incrementDownloadCount)
             {
-                document.IncrementDownloadCount();
-                await documentRepository.SaveChangesAsync(cancellationToken);
+                await documentRepository.RecordDownloadAsync(document, cancellationToken);
             }
 
             var fileName = incrementDownloadCount
@@ -296,21 +298,59 @@ public sealed class DocumentService(
             throw new MaterialChangedException();
     }
 
-    private async Task TryDeleteCompensationAsync(string storedFileName, string cleanupReason, Exception primaryException)
+    private async Task PersistNewFileAsync(StoredFileResult file, Func<Task> persist, CancellationToken ct)
     {
         try
         {
-            await fileStorage.DeleteAsync(storedFileName, CancellationToken.None);
+            await documentRepository.WithStoredFileLockAsync(file.StoredFileName, async () =>
+            {
+                // The audit may have removed an unreferenced object before we acquired its lock.
+                await using (var stream = await fileStorage.TryOpenReadAsync(file.StoredFileName, ct))
+                {
+                    if (stream is null)
+                        throw new IOException("The new material file is missing before persistence.");
+                }
+
+                await persist();
+            }, ct);
         }
-        catch (Exception cleanupException)
+        catch (Exception exception) when (exception is not DocumentCommitUnknownException)
         {
-            logger.LogError(
-                cleanupException,
-                "Compensation failed while deleting {CleanupReason}. The original operation failed with {PrimaryExceptionType}.",
-                cleanupReason,
-                primaryException.GetType().Name);
+            try
+            {
+                // The transaction could not have committed. This file belongs only to this request.
+                diagnostics?.Record("CleanupStarted");
+                await fileStorage.DeleteAsync(file.StoredFileName, CancellationToken.None);
+                diagnostics?.Record("CleanupCompleted");
+            }
+            catch (Exception cleanupException)
+            {
+                logger.LogWarning(cleanupException, "Cleanup failed for uncommitted material file {StoredFileName}.", file.StoredFileName);
+            }
+            throw;
         }
     }
+
+    private async Task TryDeleteUnreferencedAsync(string storedFileName, Guid documentId)
+    {
+        try
+        {
+            await documentRepository.WithStoredFileLockAsync(storedFileName, async () =>
+            {
+                if (!await documentRepository.IsStoredFileReferencedAsync(storedFileName, CancellationToken.None))
+                    await fileStorage.DeleteAsync(storedFileName, CancellationToken.None);
+            }, CancellationToken.None);
+        }
+        catch (Exception exception)
+        {
+            logger.LogWarning(exception, "Cleanup failed for material file {StoredFileName} (document {DocumentId}).",
+                storedFileName, documentId);
+        }
+    }
+
+    // PostgreSQL stores timestamptz at microsecond precision.
+    private static DateTimeOffset AtDatabasePrecision(DateTimeOffset value) =>
+        new(value.Ticks - value.Ticks % 10, value.Offset);
 
     private static DocumentQueryParameters Normalize(DocumentQueryParameters parameters)
     {
