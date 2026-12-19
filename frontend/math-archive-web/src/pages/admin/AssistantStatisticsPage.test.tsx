@@ -17,7 +17,9 @@ it('shows standalone reporting and applies the same period to statistics and req
   fireEvent.click(screen.getByRole('button', { name: 'Останні 7 днів' }));
   const dates = presetDates(7); const range = analyticsBoundaries(dates.from, dates.to)!;
   await waitFor(() => expect(api.getAssistantStatistics).toHaveBeenCalledWith(range, expect.any(AbortSignal)));
-  expect(api.getAssistantRequests).toHaveBeenCalledWith(range, 1, expect.any(AbortSignal));
+  expect(api.getAssistantRequests).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('tab', { name: 'Історія запитів' }));
+  await waitFor(() => expect(api.getAssistantRequests).toHaveBeenCalledWith(range, 1, expect.any(AbortSignal)));
   expect(await screen.findByText('Запитів за цей період немає.')).toBeInTheDocument();
   const beforeRefresh = vi.mocked(api.getAssistantStatistics).mock.calls.length;
   fireEvent.click(screen.getByRole('button', { name: 'Оновити' }));
@@ -31,5 +33,22 @@ it('does not fetch an invalid period', async () => {
   fireEvent.change(screen.getByLabelText('Від'), { target: { value: '2099-01-01' } });
   expect(screen.getByText('Перевір дати періоду.')).toBeInTheDocument();
   expect(api.getAssistantStatistics).not.toHaveBeenCalled();
+  expect(api.getAssistantRequests).not.toHaveBeenCalled();
+});
+
+it('renders one date as a compact value and only renders agent comparisons on their tab', async () => {
+  const data = await api.getAssistantStatistics({ from: '', to: '' });
+  vi.mocked(api.getAssistantStatistics).mockResolvedValue({
+    ...data, requests: 1, succeeded: 1, costUsd: 0.00000001,
+    daysUtc: [{ label: '2026-12-19', requests: 1, costUsd: 0.00000001 }],
+    agents: [{ agentName: 'TutorAgent', calls: 2, failures: 0, inputTokens: 600, outputTokens: 200, costUsd: 0.00000001, averageDurationMs: 500 }],
+  });
+  renderPage();
+  expect((await screen.findAllByText(/один інтервал/))).toHaveLength(2);
+  expect(screen.queryByLabelText('Метрика агента')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('tab', { name: 'Агенти' }));
+  fireEvent.mouseDown(screen.getByLabelText('Метрика агента'));
+  fireEvent.click(await screen.findByRole('option', { name: 'Виклики' }));
+  expect(screen.getByLabelText('Пояснення: 2')).toBeInTheDocument();
   expect(api.getAssistantRequests).not.toHaveBeenCalled();
 });

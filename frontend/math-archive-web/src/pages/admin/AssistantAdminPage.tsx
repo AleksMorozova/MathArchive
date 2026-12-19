@@ -5,7 +5,7 @@ import { Alert, Box, Button, Card, CardContent, Dialog, DialogActions, DialogCon
 import { getAssistantDailyBudget, getAssistantSettings, getRagStatus, reindexRag, saveAssistantSettings, saveRagText, getRagText, extractRagVision, scheduleRagIndexing } from '../../api/aiApi';
 import { getApiErrorMessage } from '../../api/apiErrors';
 import { LoadingState } from '../../components/StateView';
-import { Metrics, money } from './AiDashboard';
+import { Dashboard, DashboardSection, Metrics, count, money, panelStyle } from './AiDashboard';
 import type { AssistantSettings } from '../../types/assistant';
 
 const labels: Record<keyof AssistantSettings, string> = {
@@ -89,19 +89,34 @@ export function AssistantAdminPage({ protectNavigation = false }: { protectNavig
   const schedule = useMutation({ mutationFn: (id?: string) => scheduleRagIndexing(id), onSettled: refresh, retry: false });
   const processing = reindex.isPending || vision.isPending || schedule.isPending;
   const approved = useMutation({ mutationFn: () => saveRagText(material, text), onSuccess: refresh, retry: false });
-  return <Stack gap={3}>
-    <Typography variant="h3">Керування AI-помічником</Typography>
+  return <Dashboard title="Керування AI-помічником" description="Конфігурація можливостей, денний ліміт і стан індексу матеріалів" maxWidth={1240}>
     {protectNavigation && <UnsavedSettingsGuard dirty={dirty} />}
     {[settings, daily, rag].filter(q => q.isError).map((q, i) => <Alert key={i} severity="error">{getApiErrorMessage(q.error)}</Alert>)}
     {settings.isLoading && <LoadingState />}
-    {daily.data && <Card><CardContent><Stack gap={1}><Typography variant="h6">Денний бюджет (UTC)</Typography><Metrics items={[[ 'Бюджет', money(daily.data.budgetUsd)], ['Оцінка використання та резервів', money(daily.data.estimatedCommittedUsd)], ['Залишок', money(daily.data.remainingUsd)], ['Використано', `${daily.data.percentConsumed} %`]]} /><LinearProgress aria-label="Використання денного бюджету" color={daily.data.percentConsumed >= 80 ? 'warning' : 'primary'} variant="determinate" value={daily.data.percentConsumed} /><Typography variant="body2">Новий бюджетний період починається о 00:00 UTC.</Typography>{daily.data.exhausted && <Alert severity="warning">Нові платні виклики заблоковані: денний бюджет вичерпано.</Alert>}<Typography variant="body2">Це оцінка застосунку, включно з незавершеними викликами, а не фактичний рахунок OpenAI.</Typography></Stack></CardContent></Card>}
-    {draft && <Card><CardContent><Stack component="form" gap={2} onSubmit={e => { e.preventDefault(); if (invalidGroup >= 0) setTab(invalidGroup); else if (dirty && !save.isPending) save.mutate(draft); }}>
+    <Box sx={{ display: 'grid', alignItems: 'start', gap: 2.5,
+      gridTemplateAreas: { xs: '"budget" "settings"', lg: '"settings budget"' },
+      gridTemplateColumns: { xs: 'minmax(0,1fr)', lg: 'minmax(0,2fr) minmax(280px,1fr)' } }}>
+      {daily.data && <Box sx={{ gridArea: 'budget', minWidth: 0 }}>
+        <DashboardSection title="Денний бюджет (UTC)" description="Оновлюється о 00:00 UTC">
+          <Box><Typography variant="body2" color="text.secondary">Залишок</Typography>
+            <Typography component="p" sx={{ fontSize: 30, fontWeight: 700, lineHeight: 1.2 }}>{money(daily.data.remainingUsd)}</Typography></Box>
+          <Stack direction="row" justifyContent="space-between" gap={1} flexWrap="wrap">
+            <Typography variant="body2">Використано та зарезервовано</Typography>
+            <Typography variant="body2" fontWeight={700}>{daily.data.percentConsumed} %</Typography>
+          </Stack>
+          <LinearProgress aria-label="Використання денного бюджету" color={daily.data.percentConsumed >= 80 ? 'warning' : 'primary'} variant="determinate" value={daily.data.percentConsumed} sx={{ height: 9, borderRadius: 1 }} />
+          <Metrics items={[[ 'Оцінка та резерв', money(daily.data.estimatedCommittedUsd)], ['Ліміт', money(daily.data.budgetUsd)]]} />
+          {daily.data.exhausted && <Alert severity="warning">Нові платні виклики заблоковані: денний бюджет вичерпано.</Alert>}
+          <Typography variant="caption" color="text.secondary">Оцінка застосунку включає резерви незавершених викликів. Рахунок провайдера обліковується окремо.</Typography>
+        </DashboardSection>
+      </Box>}
+    {draft && <Card variant="outlined" sx={{ ...panelStyle, gridArea: 'settings', p: 0 }}><CardContent sx={{ p: { xs: 2, sm: 2.5 } }}><Stack component="form" gap={2} onSubmit={e => { e.preventDefault(); if (invalidGroup >= 0) setTab(invalidGroup); else if (dirty && !save.isPending) save.mutate(draft); }}>
       <Typography variant="h6" component="h2">Налаштування</Typography>
       {save.isError && <Alert severity="error">{getApiErrorMessage(save.error)}</Alert>}{save.isSuccess && <Alert severity="success">Налаштування збережено.</Alert>}
       {invalidGroup >= 0 && <Alert severity="warning">Перевір розділ «{groups[invalidGroup].label}».</Alert>}
       <Stack direction={{ xs: 'column', sm: 'row' }} alignItems={{ sm: 'center' }} gap={1.5}>{dirty && <Typography role="status" color="warning.main">Є незбережені зміни.</Typography>}
       <Button type="submit" variant="contained" disabled={save.isPending || !dirty}>{save.isPending ? 'Зберігаємо…' : 'Зберегти налаштування'}</Button></Stack>
-      <Tabs value={tab} onChange={(_, value) => setTab(value)} variant="scrollable" scrollButtons="auto" aria-label="Розділи налаштувань AI">
+      <Tabs value={tab} onChange={(_, value) => setTab(value)} variant="scrollable" scrollButtons="auto" allowScrollButtonsMobile aria-label="Розділи налаштувань AI">
         {groups.map((group, index) => <Tab key={group.label} id={`ai-settings-tab-${index}`} aria-controls="ai-settings-panel" label={group.label} />)}
       </Tabs>
       <Typography variant="body2">{groups[tab].help}</Typography>
@@ -111,22 +126,32 @@ export function AssistantAdminPage({ protectNavigation = false }: { protectNavig
           : <TextField key={key} label={labels[key]} type={typeof draft[key] === 'number' ? 'number' : 'text'} value={Number.isNaN(draft[key]) ? '' : draft[key]} disabled={save.isPending} error={!!fieldError(key, draft)} helperText={fieldError(key, draft) ?? (limits[key] ? `Діапазон ${limits[key]?.join('–')}` : 'До 100 символів.')} inputProps={{ step: fractional.has(key) ? 'any' : 1 }} onChange={e => setDraft({ ...draft, [key]: typeof draft[key] === 'number' ? (e.target.value === '' ? Number.NaN : Number(e.target.value)) : e.target.value })} />)}
       </Box>
     </Stack></CardContent></Card>}
-    <Stack direction="row" alignItems="center" gap={2}><Typography variant="h5">Індекс RAG</Typography><Button onClick={refresh}>Оновити</Button></Stack>
+    </Box>
+    <DashboardSection title="Індекс RAG" description="Стан матеріалів та адміністративні дії">
+    <Button onClick={refresh} sx={{ alignSelf: 'flex-start' }}>Оновити</Button>
     <Typography variant="body2">Нові та змінені матеріали індексуються автоматично, коли RAG увімкнений. Нове OCR для зображень запускається окремою платною дією. Публічного помічника можна залишити вимкненим. Вимкнення RAG зупиняє індексацію.</Typography>
-    <Button disabled={processing || approved.isPending || !draft?.ragEnabled} onClick={() => schedule.mutate(undefined)}>Індексувати відсутні / повторити невдалі</Button>
+    <Button variant="outlined" sx={{ alignSelf: 'flex-start' }} disabled={processing || approved.isPending || !draft?.ragEnabled} onClick={() => schedule.mutate(undefined)}>Індексувати відсутні / повторити невдалі</Button>
     {schedule.isSuccess && <Alert severity="info">Матеріали очікують індексації. Обробка послідовна та обмежена денним бюджетом.</Alert>}
     {schedule.isError && <Alert severity="error">{getApiErrorMessage(schedule.error)}</Alert>}
     {rag.data && <Stack gap={2}>
-      <Typography>Відкладено: {rag.data.materials.filter(r => r.status === 'Pending' && (r.extractionError === 'DailyBudget' || r.extractionError === 'Disabled')).length}</Typography><Typography>Індексуються зараз: {rag.data.materials.filter(r => r.status === 'Indexing').length}</Typography>
-      <Typography>Усього: {rag.data.totalMaterials} · Індексованих: {rag.data.indexedMaterials} · Фрагментів: {rag.data.totalChunks} · Потребують тексту: {rag.data.needsTextMaterials} · На перевірку: {rag.data.needsReviewMaterials} · Очікують: {rag.data.pendingMaterials} · Помилок: {rag.data.failedMaterials}</Typography>
+      <Metrics items={[[ 'Індексовані матеріали', rag.data.indexedMaterials, `З ${count(rag.data.totalMaterials)} матеріалів`],
+        ['Фрагменти', rag.data.totalChunks], ['Очікують', rag.data.pendingMaterials], ['Помилки', rag.data.failedMaterials]]} />
+      <Stack direction="row" gap={1.5} flexWrap="wrap" sx={{ py: 1, borderTop: '1px solid', borderColor: 'divider' }}>
+        <Typography variant="body2">Потребують тексту: {rag.data.needsTextMaterials}</Typography>
+        <Typography variant="body2">На перевірку: {rag.data.needsReviewMaterials}</Typography>
+        <Typography variant="body2">Відкладено: {rag.data.materials.filter(r => r.status === 'Pending' && (r.extractionError === 'DailyBudget' || r.extractionError === 'Disabled')).length}</Typography>
+        <Typography variant="body2">Індексуються зараз: {rag.data.materials.filter(r => r.status === 'Indexing').length}</Typography>
+      </Stack>
       <Typography>Остання індексація: {rag.data.lastIndexingTime ? new Date(rag.data.lastIndexingTime).toLocaleString('uk-UA') : '—'} · Остання повна переіндексація: {rag.data.lastFullReindex ? new Date(rag.data.lastFullReindex).toLocaleString('uk-UA') : '—'}</Typography>
       <Typography>Embeddings: {rag.data.embedding?.calls ?? 0} викликів · {rag.data.embedding?.tokens ?? 0} токенів · {money(rag.data.embedding?.costUsd ?? 0)}</Typography>
-      <Box sx={{ overflowX: 'auto' }}><Table><TableHead><TableRow>{['Файл', 'Усього', 'Нативний текст', 'Індексовані', 'Потрібен текст', 'На перевірку', 'Помилки', 'Очікують'].map(x => <TableCell key={x}>{x}</TableCell>)}</TableRow></TableHead><TableBody>{rag.data.distribution.map(row => <TableRow key={row.fileType}><TableCell>{row.fileType || 'Без розширення'}</TableCell>{[row.total, row.nativeExtracted, row.indexed, row.needsText, row.needsReview, row.failed, row.pending].map((n, i) => <TableCell key={i}>{n}</TableCell>)}</TableRow>)}</TableBody></Table></Box>
-      <Button disabled={processing || approved.isPending || !draft?.ragEnabled} onClick={() => setConfirmation(true)}>{reindex.isPending ? 'Індексуємо…' : 'Переіндексувати RAG без OCR'}</Button>
+      <Box component="details" sx={{ minWidth: 0 }}><Typography component="summary" variant="body2" sx={{ cursor: 'pointer' }}>Розподіл за типом файлу</Typography><Box sx={{ overflowX: 'auto' }}><Table size="small"><TableHead><TableRow>{['Файл', 'Усього', 'Нативний текст', 'Індексовані', 'Потрібен текст', 'На перевірку', 'Помилки', 'Очікують'].map(x => <TableCell key={x}>{x}</TableCell>)}</TableRow></TableHead><TableBody>{rag.data.distribution.map(row => <TableRow key={row.fileType}><TableCell>{row.fileType || 'Без розширення'}</TableCell>{[row.total, row.nativeExtracted, row.indexed, row.needsText, row.needsReview, row.failed, row.pending].map((n, i) => <TableCell key={i}>{n}</TableCell>)}</TableRow>)}</TableBody></Table></Box></Box>
+      <Typography component="h3" variant="subtitle1" fontWeight={700}>Обслуговування індексу</Typography>
+      <Button variant="outlined" sx={{ alignSelf: 'flex-start' }} disabled={processing || approved.isPending || !draft?.ragEnabled} onClick={() => setConfirmation(true)}>{reindex.isPending ? 'Індексуємо…' : 'Переіндексувати RAG без OCR'}</Button>
       <Typography>Кандидатів для платного OCR: {rag.data.visionCandidates}. Фактична придатність перевіряється перед викликом. PDF: до 5 сторінок; файли: до 10 МБ; Office: до 5 вбудованих зображень. Великі або непідтримувані джерела потребують ручного тексту.</Typography>
-      <Button disabled={processing || approved.isPending || !rag.data.visionCandidates || !draft?.ragEnabled} onClick={() => setVisionConfirmation('')}>{vision.isPending ? 'Розпізнаємо…' : 'Розпізнати матеріали, що потребують тексту'}</Button>
+      <Button variant="outlined" sx={{ alignSelf: 'flex-start' }} disabled={processing || approved.isPending || !rag.data.visionCandidates || !draft?.ragEnabled} onClick={() => setVisionConfirmation('')}>{vision.isPending ? 'Розпізнаємо…' : 'Розпізнати матеріали, що потребують тексту'}</Button>
       {processing && <><LinearProgress /><Typography>Результати оновлюються під час обробки. Повторний запуск використовує збережений текст та embeddings.</Typography></>}
       <Typography variant="body2">OCR лише переписує вміст. Придатний текст індексується автоматично. Перевір формули та за потреби збережи виправлений текст — він матиме пріоритет.</Typography>
+      <Typography component="h3" variant="subtitle1" fontWeight={700}>Перевірений текст матеріалу</Typography>
       <TextField select label="Матеріал для перевіреного тексту" disabled={processing || approved.isPending} value={material} onChange={e => { setMaterial(e.target.value); setText(''); setHydratedMaterial(''); }}><MenuItem value="">Оберіть матеріал</MenuItem>{rag.data.materials.map(r => <MenuItem key={r.materialId} value={r.materialId}>{r.title} · {r.status}</MenuItem>)}</TextField>
       {extraction.isLoading && <LoadingState />}
       {extraction.isError && <Alert severity="error">{getApiErrorMessage(extraction.error)}</Alert>}
@@ -140,10 +165,11 @@ export function AssistantAdminPage({ protectNavigation = false }: { protectNavig
       <TextField multiline minRows={6} label="Перевірений текст" value={text} disabled={approved.isPending || processing || extraction.isLoading} onChange={e => setText(e.target.value)} />
       <Button disabled={!material || !text.trim() || approved.isPending || processing || extraction.isLoading} onClick={() => approved.mutate()}>{approved.isPending ? 'Зберігаємо та індексуємо…' : 'Зберегти текст та індексувати'}</Button>
     </Stack>}
+    </DashboardSection>
     {vision.isError && <Alert severity="error">{getApiErrorMessage(vision.error)}</Alert>}
     <Dialog open={visionConfirmation !== null} onClose={() => setVisionConfirmation(null)}><DialogTitle>Запустити платне розпізнавання?</DialogTitle><DialogContent>Матеріалів-кандидатів: {visionConfirmation ? 1 : rag.data?.visionCandidates ?? 0}. Модель: {draft?.visionModel || 'OpenAI:Model'}. Максимальний бюджет на матеріал: {money(draft?.maxRequestCostUsd ?? 0)}. Денний залишок: {money(daily.data?.remainingUsd ?? 0)}. Нативний текст має пріоритет. Збережений OCR не повторюється. Придатний текст індексується автоматично; учитель може перевірити й виправити його.</DialogContent><DialogActions><Button onClick={() => setVisionConfirmation(null)}>Скасувати</Button><Button onClick={() => { const id = visionConfirmation!; setVisionConfirmation(null); vision.mutate(id); }}>Підтвердити платне OCR</Button></DialogActions></Dialog>
     {reindex.isError && <Alert severity="error">{getApiErrorMessage(reindex.error)}</Alert>}{approved.isError && <Alert severity="error">{getApiErrorMessage(approved.error)}</Alert>}
     <Dialog open={confirmation} onClose={() => setConfirmation(false)}><DialogTitle>Переіндексувати матеріали?</DialogTitle><DialogContent>Операція може витратити бюджет embeddings. Використовуються нативний та збережений текст. Для нового OCR скористайтеся окремою дією розпізнавання.</DialogContent><DialogActions><Button onClick={() => setConfirmation(false)}>Скасувати</Button><Button onClick={() => { setConfirmation(false); reindex.mutate(); }}>Підтвердити</Button></DialogActions></Dialog>
 
-  </Stack>;
+  </Dashboard>;
 }

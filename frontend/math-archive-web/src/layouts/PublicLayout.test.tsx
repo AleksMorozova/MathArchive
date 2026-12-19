@@ -1,3 +1,5 @@
+import { useEffect } from 'react';
+import { useNoraOutlet } from '../components/nora/useNoraSearch';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -16,14 +18,80 @@ beforeEach(() => {
   vi.spyOn(httpClient, 'get').mockResolvedValue({ data: { ...defaultNoraSettings, updatedAt: null } });
 });
 afterEach(() => vi.restoreAllMocks());
-function renderLayout() {
+function renderLayout(initialEntry = '/materials') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(<QueryClientProvider client={client}><MemoryRouter initialEntries={['/materials']}><Routes>
+  render(<QueryClientProvider client={client}><MemoryRouter initialEntries={[initialEntry]}><Routes>
     <Route element={<PublicLayout />}><Route path="/materials" element={<main data-testid="normal-page">Навчальні матеріали <Link to="/about">Читати про сайт</Link></main>} />
-      <Route path="/about" element={<div>Про вчителя</div>} /><Route path="/materials/real-id" element={<div>Сторінка матеріалу</div>} /></Route>
+      <Route path="/" element={<div>Головна сторінка</div>} /><Route path="/materials/context-id" element={<ContextMaterial />} /><Route path="/about" element={<div>Про вчителя</div>} /><Route path="/materials/real-id" element={<div>Сторінка матеріалу</div>} /></Route>
   </Routes></MemoryRouter></QueryClientProvider>);
   return client;
 }
+
+function ContextMaterial() {
+  const report = useNoraOutlet()?.reportMaterial;
+  useEffect(() => {
+    report?.({ action: 'view', material: { documentId: '12345678-1234-1234-1234-123456789abc', title: 'Дроби', grade: 6, topic: 'Дроби', documentType: 'Theory' } });
+  }, [report]);
+  return <div>Контекст матеріалу</div>;
+}
+
+describe('educational mascot launches', () => {
+  beforeEach(() => {
+    vi.mocked(askAssistant).mockReset();
+    vi.mocked(getAssistantStatus).mockResolvedValue({ enabled: true, maxPromptLength: 2000 });
+  });
+
+  async function choose(name: string) {
+    fireEvent.click(await screen.findByRole('button', { name: 'Відкрити меню маскота' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name }));
+  }
+
+  it('keeps a custom draft until the student accepts a catalog replacement', async () => {
+    renderLayout('/materials?class=7&topic=Рівняння');
+    await choose('Допоможи знайти матеріали');
+    const first = await screen.findByLabelText('Твоє запитання', {}, { timeout: 10000 });
+    expect(first).toHaveValue('Знайди навчальні матеріали з теми «Рівняння».');
+    expect(screen.getByRole('button', { name: 'Клас і тема · 7 клас · Рівняння' })).toBeInTheDocument();
+    fireEvent.change(first, { target: { value: 'Моя власна чернетка' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Згорнути AI-помічника' }));
+    await choose('Допоможи знайти матеріали');
+    fireEvent.click(screen.getByRole('button', { name: 'Зберегти мою чернетку' }));
+    expect(first).toHaveValue('Моя власна чернетка');
+    await choose('Допоможи знайти матеріали');
+    fireEvent.click(screen.getByRole('button', { name: 'Замінити чернетку' }));
+    expect(first).toHaveValue('Знайди навчальні матеріали з теми «Рівняння».');
+    expect(askAssistant).not.toHaveBeenCalled();
+  });
+
+  it('passes the verified material filter only on explicit submission', async () => {
+    vi.mocked(askAssistant).mockResolvedValue({ requestId: 'id', answer: 'Пояснення дробів', generalKnowledge: false, sources: [] });
+    renderLayout('/materials/context-id');
+    await choose('Пояснити цей матеріал');
+    expect((await screen.findByLabelText('Твоє запитання') as HTMLTextAreaElement).value).toContain('«Дроби»');
+    expect(askAssistant).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Запитати' }));
+    await waitFor(() => expect(askAssistant).toHaveBeenCalledWith(expect.stringContaining('«Дроби»'), 6, 'Дроби', expect.any(AbortSignal),
+      '12345678-1234-1234-1234-123456789abc'));
+  });
+
+  it('opens the current daily fact as a draft without sending it', async () => {
+    renderLayout('/');
+    await choose('Наші пригоди');
+    expect(screen.getByRole('heading', { name: 'Математичний факт дня' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Дізнатися більше з AI-помічником' }));
+    const question = await screen.findByLabelText('Твоє запитання');
+    expect((question as HTMLTextAreaElement).value).toMatch(/^Поясни/);
+    expect(askAssistant).not.toHaveBeenCalled();
+  });
+
+  it('keeps home navigation usable with the assistant disabled', async () => {
+    vi.mocked(getAssistantStatus).mockResolvedValue({ enabled: false, maxPromptLength: 2000 });
+    renderLayout('/');
+    await choose('Знайти матеріали');
+    expect(screen.getByTestId('normal-page')).toBeInTheDocument();
+    expect(askAssistant).not.toHaveBeenCalled();
+  });
+});
 
 describe('public Nora settings', () => {
   it('loads the global costume and leaves the history privacy controls available when disabled', async () => {

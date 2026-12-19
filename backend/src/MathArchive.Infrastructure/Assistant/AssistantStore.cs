@@ -104,6 +104,9 @@ public sealed class AssistantStore(IServiceScopeFactory scopes, IOptions<Assista
             """).ToArrayAsync(ct);
         var intents = await rows.GroupBy(x => x.Intent).Select(g => new { Label = g.Key, Requests = g.Count() }).OrderByDescending(x => x.Requests).Take(10).ToArrayAsync(ct);
         var topics = await rows.Where(x => x.Topic != null).GroupBy(x => x.Topic!).Select(g => new { Label = g.Key, Requests = g.Count() }).OrderByDescending(x => x.Requests).Take(10).ToArrayAsync(ct);
+        var days = await rows.GroupBy(x => x.CreatedAt.Date)
+            .Select(g => new { Date = g.Key, Requests = g.Count(), CostUsd = g.Sum(x => x.CostUsd) })
+            .OrderBy(x => x.Date).ToArrayAsync(ct);
         var hours = await rows.GroupBy(x => x.CreatedAt.Hour).Select(g => new { Hour = g.Key, Requests = g.Count() }).OrderBy(x => x.Hour).ToArrayAsync(ct);
         var peak = await db.Database.SqlQuery<int>($"""
             SELECT COALESCE(MAX(n),0)::integer AS "Value" FROM (
@@ -117,7 +120,8 @@ public sealed class AssistantStore(IServiceScopeFactory scopes, IOptions<Assista
         return new(total?.Requests ?? 0, total?.Succeeded ?? 0, total?.Failed ?? 0, total?.RateLimited ?? 0,
             total?.BudgetRejected ?? 0, total?.Input ?? 0, total?.Output ?? 0, total?.Cost ?? 0, total?.Duration ?? 0,
             agents.Where(x => x.AgentName != "SearchAgent" && x.AgentName != "Embedding" && x.AgentName != "IndexEmbedding").Sum(x => x.Calls),
-            agents.Where(x => x.AgentName == "SearchAgent").Sum(x => x.Calls), total?.Users ?? 0, total?.Retries ?? 0, total?.Chunks ?? 0, agents, peak, intents.Select(x => new UsageBreakdown(x.Label, x.Requests)).ToArray(), topics.Select(x => new UsageBreakdown(x.Label, x.Requests)).ToArray(), hours.Select(x => new UsageBreakdown($"{x.Hour:00}:00 UTC", x.Requests)).ToArray());
+            agents.Where(x => x.AgentName == "SearchAgent").Sum(x => x.Calls), total?.Users ?? 0, total?.Retries ?? 0, total?.Chunks ?? 0, agents, peak, intents.Select(x => new UsageBreakdown(x.Label, x.Requests)).ToArray(), topics.Select(x => new UsageBreakdown(x.Label, x.Requests)).ToArray(), hours.Select(x => new UsageBreakdown($"{x.Hour:00}:00 UTC", x.Requests)).ToArray(),
+            days.Select(x => new AssistantDailyBucket(x.Date.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture), x.Requests, x.CostUsd)).ToArray());
     }
 }
 

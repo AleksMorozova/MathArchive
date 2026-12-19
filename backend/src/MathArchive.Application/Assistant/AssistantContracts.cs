@@ -80,7 +80,8 @@ public interface IAssistantStore
 public sealed record AgentStatistics(string AgentName, int Calls, int Failures, long InputTokens, long OutputTokens, decimal CostUsd, double AverageDurationMs);
 public sealed record AssistantStatistics(int Requests, int Succeeded, int Failed, int RateLimited, int BudgetRejected,
     long InputTokens, long OutputTokens, decimal CostUsd, double AverageDurationMs, int LlmCalls, int RagSearches,
-    int ActiveUsers, int Retries, int RetrievedChunks, IReadOnlyList<AgentStatistics> Agents, int PeakConcurrency = 0, IReadOnlyList<UsageBreakdown>? Intents = null, IReadOnlyList<UsageBreakdown>? Topics = null, IReadOnlyList<UsageBreakdown>? HoursUtc = null);
+    int ActiveUsers, int Retries, int RetrievedChunks, IReadOnlyList<AgentStatistics> Agents, int PeakConcurrency = 0, IReadOnlyList<UsageBreakdown>? Intents = null, IReadOnlyList<UsageBreakdown>? Topics = null, IReadOnlyList<UsageBreakdown>? HoursUtc = null, IReadOnlyList<AssistantDailyBucket>? DaysUtc = null);
+public sealed record AssistantDailyBucket(string Label, int Requests, decimal CostUsd);
 public sealed record UsageBreakdown(string Label, int Requests);
 public interface IAssistantProvider
 {

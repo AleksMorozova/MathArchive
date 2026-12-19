@@ -14,6 +14,7 @@ export interface AgentStatistics { agentName: string; calls: number; failures: n
 export interface AssistantStatistics {
   requests: number; succeeded: number; failed: number; rateLimited: number; budgetRejected: number;
   inputTokens: number; outputTokens: number; costUsd: number; averageDurationMs: number; llmCalls: number;
+  daysUtc?: { label: string; requests: number; costUsd: number }[];
   ragSearches: number; activeUsers: number; retries: number; retrievedChunks: number; agents: AgentStatistics[]; peakConcurrency?: number; intents?: { label: string; requests: number }[]; topics?: { label: string; requests: number }[]; hoursUtc?: { label: string; requests: number }[];
 }
 export interface AssistantRequestItem { id: string; createdAt: string; queryPreview: string; grade: number | null; intent: string; status: string; inputTokens: number; outputTokens: number; costUsd: number; durationMs: number }

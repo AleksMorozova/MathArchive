@@ -12,11 +12,13 @@ import { useAssistantSession } from './AssistantSession';
 import { useAssistantPresentation } from './useAssistantPresentation';
 
 const AssistantChat = lazy(() => import('./AssistantChat').then(module => ({ default: module.AssistantChat })));
-export function AssistantWidget() {
+export function AssistantWidget({ open, setOpen, focusRequest, onFull }: { open: boolean; setOpen: (open: boolean) => void; focusRequest: number; onFull: (full: boolean) => void }) {
   const { available } = useAssistantSession();
-  const [open, setOpen] = useState(false);
-  const [started, setStarted] = useState(false);
-  const focusClose = useCallback((button: HTMLButtonElement | null) => { if (open) button?.focus(); }, [open]);
+  const [started, setStarted] = useState(open);
+  const closeButton = useRef<HTMLButtonElement>(null);
+  const focusClose = useCallback((button: HTMLButtonElement | null) => { closeButton.current = button; if (open) button?.focus(); }, [open]);
+  useEffect(() => { if (open) setStarted(true); }, [open]);
+  useEffect(() => { if (focusRequest) closeButton.current?.focus(); }, [focusRequest]);
   const launcher = useRef<HTMLButtonElement>(null);
   const drag = useRef<{ id: number; x: number; y: number; width: number; height: number } | null>(null);
   const narrow = useMediaQuery(useTheme().breakpoints.down('sm'));
@@ -26,6 +28,7 @@ export function AssistantWidget() {
   const location = useLocation();
   const full = mobile || mode === 'full';
   const close = () => setOpen(false);
+  useEffect(() => { onFull(open && full && location.pathname !== '/assistant'); return () => onFull(false); }, [full, open, location.pathname, onFull]);
   useEffect(() => {
     if (!open && started) launcher.current?.focus();
   }, [open, started]);
@@ -38,7 +41,7 @@ export function AssistantWidget() {
   if ((!available && !open) || location.pathname === '/assistant') return null;
   return <>
     <Tooltip title="AI-помічник"><Fab ref={launcher} className="public-assistant-launcher" aria-label="AI-помічник" aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? 'assistant-panel' : undefined} onClick={() => { setStarted(true); setOpen(true); }} sx={{ position: 'fixed', right: 'max(16px, env(safe-area-inset-right))', bottom: 'max(16px, env(safe-area-inset-bottom))', zIndex: theme => theme.zIndex.drawer - 1, bgcolor: '#E8AE18', color: '#082B5C', width: 56, height: 56, '&:hover': { bgcolor: '#F3C44B' } }}><ChatBubbleOutlineIcon /></Fab></Tooltip>
-    {started && <Portal><FocusTrap open={open && full} disableRestoreFocus>
+    {(started || open) && <Portal><FocusTrap open={open && full} disableRestoreFocus>
       <Paper role="dialog" tabIndex={-1} aria-labelledby="assistant-panel-title" aria-modal={full || undefined}
         id="assistant-panel" hidden={!open}
         onKeyDown={event => { if (event.key === 'Escape' && !event.defaultPrevented) { event.stopPropagation(); if (mode === 'full' && !mobile) toggleFull(); else close(); } }}

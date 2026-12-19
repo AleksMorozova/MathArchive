@@ -172,5 +172,6 @@ public sealed class AssistantIntegrationTests(ApiIntegrationFixture fixture) : I
         var stats = await store.StatisticsAsync(start, end, default);
         Assert.Equal(1, stats.Requests); Assert.Equal(1, stats.LlmCalls); Assert.Equal(1, stats.RagSearches); Assert.Equal(0.000035m, stats.CostUsd);
         Assert.Equal(100, stats.InputTokens); Assert.Equal(50, stats.OutputTokens); Assert.Equal(2, stats.Agents.Count); Assert.Equal(1, stats.PeakConcurrency); Assert.Single(stats.Intents!);
+        Assert.Equal(new AssistantDailyBucket("2026-10-03", 1, 0.000035m), Assert.Single(stats.DaysUtc!));
     }
 }
