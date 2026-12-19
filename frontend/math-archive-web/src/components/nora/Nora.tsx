@@ -7,7 +7,8 @@ import { useNoraActivity, useNoraPointer } from './useNoraActivity';
 import { useNoraExploration, useNoraModal } from './useNoraExploration';
 import { useNoraRest } from './useNoraRest';
 import { NoraHistoryHint } from './NoraHistoryHint';
-import { NoraMenu } from './NoraMenu';
+import type { AssistantDraft } from '../assistant/AssistantSession';
+import { NoraMenu, type NoraEducationAction } from './NoraMenu';
 import { NoraNotebook } from './NoraNotebook';
 import type { useNoraMaterialHistory } from './useNoraMaterialHistory';
 import { appearanceLabel, appearanceOptions, resolveAppearance, useKyivDate, type AppearancePreference } from './noraAppearance';
@@ -33,12 +34,16 @@ type Props = {
   emptySlot?: HTMLDivElement | null;
   homeSlot?: HTMLDivElement | null;
   blocked?: boolean;
+  education?: NoraEducationAction[];
+  educationHint?: string;
+  assistantUnavailable?: boolean;
+  exploreFact?: (draft: AssistantDraft) => void;
   navigationKey?: string;
   download?: object | null;
   history: ReturnType<typeof useNoraMaterialHistory>;
 };
 
-export function Nora({ search, scope = '/', quiet = false, emptySlot, homeSlot, blocked = false, navigationKey = scope, download, history, settings = defaultNoraSettings }: Props) {
+export function Nora({ search, scope = '/', quiet = false, emptySlot, homeSlot, blocked = false, navigationKey = scope, download, history, settings = defaultNoraSettings, education, educationHint, assistantUnavailable, exploreFact }: Props) {
   const mode = settings.behaviorMode;
   const [menu, setMenu] = useState<HTMLButtonElement | null>(null);
   const [heldTransform, setHeldTransform] = useState<string>();
@@ -387,6 +392,11 @@ export function Nora({ search, scope = '/', quiet = false, emptySlot, homeSlot, 
         <NoraHistoryHint onOpen={() => setDiaryOpen(true)} />}
       {menu && !suspended && <NoraMenu anchor={menu} id={menuId} resting={sleeping}
         canPet={!petBlocked} onClose={closeMenu} onPet={requestPet}
+        education={education} educationHint={educationHint} assistantUnavailable={assistantUnavailable} onEducation={action => {
+          closeMenu(false);
+          if (!reducedMotion && !quiet && !sleeping) setAction({ scope, kind: 'curious' });
+          action.run();
+        }}
         onDiary={() => { closeMenu(false); setDiaryOpen(true); }}
         onRest={() => { closeMenu(true); setAction(null); setManualRest(!sleeping); }} />}
     </div>
@@ -394,7 +404,7 @@ export function Nora({ search, scope = '/', quiet = false, emptySlot, homeSlot, 
   return <>
     <div ref={fallbackSlot} className="nora-mount" />
     {!suspended && createPortal(mascot, portalHost)}
-    {diaryOpen && !suspended && <NoraNotebook history={history} onClose={closeDiary} onNavigate={() => setDiaryOpen(false)} />}
+    {diaryOpen && !suspended && <NoraNotebook history={history} onExplore={exploreFact ? draft => { setDiaryOpen(false); exploreFact(draft); } : undefined} onClose={closeDiary} onNavigate={() => setDiaryOpen(false)} />}
     {import.meta.env.DEV && preview && <NoraPreview pose={previewPose} state={motion?.behaviour ?? state} animation={pose}
       showPose={(next) => { setPreviewFrame(undefined); setFrameSample(''); setPreviewPose(next); }} play={(kind) => {
         setPreviewFrame(undefined);

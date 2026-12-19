@@ -4,7 +4,13 @@ import AutoStoriesOutlinedIcon from '@mui/icons-material/AutoStoriesOutlined';
 import BedtimeOutlinedIcon from '@mui/icons-material/BedtimeOutlined';
 import WbSunnyOutlinedIcon from '@mui/icons-material/WbSunnyOutlined';
 
+export type NoraEducationAction = { label: string; run: () => void };
+
 type Props = {
+  education?: NoraEducationAction[];
+  educationHint?: string;
+  assistantUnavailable?: boolean;
+  onEducation?: (action: NoraEducationAction) => void;
   anchor: HTMLButtonElement;
   id: string;
   resting: boolean;
@@ -15,7 +21,7 @@ type Props = {
   onRest: () => void;
 };
 
-export function NoraMenu({ anchor, id, resting, canPet, onClose, onPet, onDiary, onRest }: Props) {
+export function NoraMenu({ anchor, id, resting, canPet, onClose, onPet, onDiary, onRest, education, educationHint, assistantUnavailable, onEducation }: Props) {
   return <Popper open anchorEl={anchor} placement="top-end" sx={{ zIndex: (theme) => theme.zIndex.drawer + 1 }}
     modifiers={[{ name: 'offset', options: { offset: [0, 14] } },
       { name: 'flip', options: { fallbackPlacements: ['bottom-end', 'top-start', 'bottom-start'] } },
@@ -33,8 +39,10 @@ export function NoraMenu({ anchor, id, resting, canPet, onClose, onPet, onDiary,
         }}>
           <ListSubheader disableSticky sx={{ bgcolor: 'transparent', fontWeight: 700, lineHeight: 1.5, py: 0.75, color: 'inherit' }}>
             Привіт! <span aria-hidden="true">🐾</span>
-            <span style={{ display: 'block', fontWeight: 400 }}>Що будемо робити?</span>
+            <span style={{ display: 'block', fontWeight: 400 }}>{educationHint ?? 'Що будемо робити?'}</span>
           </ListSubheader>
+          {education?.map(action => <MenuItem key={action.label} onClick={() => onEducation?.(action)}>{action.label}</MenuItem>)}
+          {assistantUnavailable && <ListSubheader disableSticky sx={{ lineHeight: 1.5, color: 'text.secondary' }}>AI-помічник зараз недоступний</ListSubheader>}
           <MenuItem disabled={!canPet} onClick={onPet}><ListItemIcon><FavoriteBorderIcon fontSize="small" /></ListItemIcon>Погладити</MenuItem>
           <MenuItem onClick={onDiary}><ListItemIcon><AutoStoriesOutlinedIcon fontSize="small" /></ListItemIcon>Наші пригоди</MenuItem>
           <MenuItem onClick={onRest}><ListItemIcon>{resting ? <WbSunnyOutlinedIcon fontSize="small" /> : <BedtimeOutlinedIcon fontSize="small" />}</ListItemIcon>

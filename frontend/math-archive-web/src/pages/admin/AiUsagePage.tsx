@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { getAiUsageHistory, getAiUsageSummary } from '../../api/aiApi';
 import { getApiErrorMessage } from '../../api/apiErrors';
 import { ErrorState, LoadingState } from '../../components/StateView';
-import { DashboardSection, MetricBars, Metrics, count, duration, money, successRate } from './AiDashboard';
+import { Dashboard, DashboardSection, DateControls, Distribution, Metrics, Timeline, TokenMix, analyticsGrid, count, duration, money, successRate } from './AiDashboard';
 import type { AiUsageBucket, AiUsageFilters, AiUsageItem } from '../../types/ai';
 import { analyticsBoundaries, localDateValue, presetDates } from '../../utils/analyticsDates';
 
@@ -78,43 +78,48 @@ export function AiUsagePage() {
   };
   const data = summary.data;
   const breakdown = data?.breakdown;
-  return <Stack gap={3}>
-    <Typography variant="h3">Використання AI</Typography>
-    <DashboardSection title="Фільтри">
-    <Stack direction={{ xs: 'column', sm: 'row' }} gap={1} flexWrap="wrap"><Button onClick={() => setPreset(1)}>Сьогодні</Button><Button onClick={() => setPreset(7)}>Останні 7 днів</Button><Button onClick={() => setPreset(undefined, true)}>Поточний місяць</Button></Stack>
-    <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(min(100%,160px),1fr))', gap: 2 }}>
-      <TextField type="date" label="Від" InputLabelProps={{ shrink: true }} value={filters.from ? localDateValue(new Date(filters.from)) : ''} onChange={(e) => update({ from: e.target.value ? analyticsBoundaries(e.target.value, e.target.value)?.from : undefined })} />
-      <TextField type="date" label="До" InputLabelProps={{ shrink: true }} value={filters.to ? localDateValue(new Date(new Date(filters.to).getTime() - 1)) : ''} onChange={(e) => update({ to: e.target.value ? analyticsBoundaries(e.target.value, e.target.value)?.to : undefined })} />
-      <TextField select label="Статус" value={filters.status ?? ''} onChange={(e) => update({ status: e.target.value || undefined })} ><MenuItem value="">Усі</MenuItem>{Object.entries(statusLabels).map(([value, label]) => <MenuItem key={value} value={value}>{label}</MenuItem>)}</TextField>
-      <TextField label="Модель" value={filters.model ?? ''} onChange={(e) => update({ model: e.target.value || undefined })} />
-      <TextField select label="Операція" value={filters.operation ?? ''} onChange={(e) => update({ operation: e.target.value || undefined })} ><MenuItem value="">Усі</MenuItem>{Object.entries(operationLabels).map(([value, label]) => <MenuItem key={value} value={value}>{label}</MenuItem>)}</TextField>
-    </Box>
-      <Stack direction="row" flexWrap="wrap" gap={1}><Button onClick={() => setFilters(initialFilters)}>Скинути фільтри</Button>{Object.entries(summaryFilters).some(([, value]) => value) && <Chip size="small" label="Фільтри застосовано" />}</Stack>
-    </DashboardSection>
+  return <Dashboard title="Використання AI" description="Операції AI у MathArchive · орієнтовна вартість, моделі та використання токенів">
     {summary.isLoading && <LoadingState />}
     {summary.isError && <ErrorState message={getApiErrorMessage(summary.error)} />}
-    {data && <>
-      {summary.data.limitUsagePercent >= 80 && <Alert severity={summary.data.limitReached ? 'error' : 'warning'}>{summary.data.limitReached ? 'Місячний ліміт використання AI вичерпано.' : 'Використано понад 80% місячного ліміту AI.'}</Alert>}
-      <Metrics items={[
-        ['Орієнтовна вартість за вибраний період', money(data.estimatedCostUsd)],
-        ['Запитів за вибраний період', data.requestsForPeriod],
-        ['Частка успішних операцій', successRate(data.succeeded, data.requestsForPeriod)],
-        ['Середня тривалість', duration(data.averageDurationMilliseconds)],
-      ]} />
-      <DashboardSection title="Операції та токени">
-        <Metrics items={[['Успішних', data.succeeded], ['Неуспішних', data.failed], ['Вхідних токенів', data.inputTokens], ['Вихідних токенів', data.outputTokens], ['Усього токенів', data.totalTokens]]} />
-        <Typography color="text.secondary">Вартість — оцінка застосунку. Резерви бюджету та рахунки провайдера обліковуються окремо.</Typography>
-      </DashboardSection>
-      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0,1fr)', md: 'repeat(2,minmax(0,1fr))' }, gap: 2 }}>
-        {breakdown && <>
-          <MetricBars title="Орієнтовна вартість за днями (UTC)" rows={costRows(breakdown.daysUtc)} format={money} />
-          <MetricBars title="Операції за днями (UTC)" rows={breakdown.daysUtc.map(row => ({ label: row.label, value: row.requests }))} />
-          <MetricBars title="Орієнтовна вартість за операціями" rows={costRows(breakdown.operations).map(row => ({ ...row, label: operationLabels[row.label] ?? row.label }))} format={money} />
-          <MetricBars title="Орієнтовна вартість за моделями" rows={costRows(breakdown.models)} format={money} />
-        </>}
-        <MetricBars title="Розподіл токенів" rows={data.totalTokens ? [{ label: 'Вхідні', value: data.inputTokens }, { label: 'Вихідні', value: data.outputTokens }] : []} />
-        <MetricBars title="Результати операцій" rows={data.requestsForPeriod ? [{ label: 'Успішні', value: data.succeeded }, { label: 'Неуспішні', value: data.failed }] : []} />
+    {data && <Metrics primary items={[
+      ['Орієнтовна вартість за вибраний період', money(data.estimatedCostUsd), 'Оцінка за відомими тарифами'],
+      ['Запитів за вибраний період', data.requestsForPeriod, 'Операції всіх функцій AI'],
+      ['Частка успішних операцій', successRate(data.succeeded, data.requestsForPeriod), `${count(data.succeeded)} успішних · ${count(data.failed)} неуспішних`],
+      ['Середня тривалість', duration(data.averageDurationMilliseconds), 'Час виконання операції'],
+    ]} />}
+    {data && data.limitUsagePercent >= 80 && <Alert severity={data.limitReached ? 'error' : 'warning'}>
+      {data.limitReached ? 'Місячний ліміт використання AI вичерпано.' : 'Використано понад 80% місячного ліміту AI.'}
+    </Alert>}
+    <DashboardSection title="Період і фільтри">
+      <Box sx={analyticsGrid}>
+        <DateControls from={filters.from ? localDateValue(new Date(filters.from)) : ''}
+          to={filters.to ? localDateValue(new Date(new Date(filters.to).getTime() - 1)) : ''}
+          onPreset={days => setPreset(days)}
+          onDate={(field, value) => update({ [field]: value ? analyticsBoundaries(value, value)?.[field] : undefined })}>
+          <Button size="small" onClick={() => setPreset(undefined, true)}>Поточний місяць</Button>
+        </DateControls>
+        <Stack gap={1}>
+          <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(min(100%,140px),1fr))', gap: 1 }}>
+            <TextField size="small" select label="Статус" value={filters.status ?? ''} onChange={e => update({ status: e.target.value || undefined })}><MenuItem value="">Усі</MenuItem>{Object.entries(statusLabels).map(([value, label]) => <MenuItem key={value} value={value}>{label}</MenuItem>)}</TextField>
+            <TextField size="small" label="Модель" value={filters.model ?? ''} onChange={e => update({ model: e.target.value || undefined })} />
+            <TextField size="small" select label="Операція" value={filters.operation ?? ''} onChange={e => update({ operation: e.target.value || undefined })}><MenuItem value="">Усі</MenuItem>{Object.entries(operationLabels).map(([value, label]) => <MenuItem key={value} value={value}>{label}</MenuItem>)}</TextField>
+          </Box>
+          <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap">
+            <Button size="small" onClick={() => setFilters(initialFilters)}>Скинути фільтри</Button>
+            {Object.values(summaryFilters).some(Boolean) && <Chip size="small" label="Фільтри застосовано" />}
+          </Stack>
+        </Stack>
       </Box>
+    </DashboardSection>
+    {data && data.requestsForPeriod === 0 && <Alert severity="info">За вибраними фільтрами операцій AI немає.</Alert>}
+    {data && data.requestsForPeriod > 0 && <>
+      {breakdown && <Box sx={analyticsGrid}>
+        <Timeline title="Орієнтовна вартість за днями (UTC)" rows={costRows(breakdown.daysUtc)} format={money} line />
+        <Timeline title="Операції за днями (UTC)" rows={breakdown.daysUtc.map(row => ({ label: row.label, value: row.requests }))} />
+        <Distribution title="Орієнтовна вартість за моделями" rows={costRows(breakdown.models)} />
+        <Distribution title="Орієнтовна вартість за операціями" rows={costRows(breakdown.operations).map(row => ({ ...row, label: operationLabels[row.label] ?? row.label }))} />
+      </Box>}
+      <TokenMix input={data.inputTokens} output={data.outputTokens} />
     </>}
     <DashboardSection title="Історія операцій">
     <Button sx={{ alignSelf: 'start' }} onClick={exportHistory} disabled={exporting || !history.data?.totalCount}>{exporting ? 'Експортуємо…' : 'Експортувати CSV'}</Button>
@@ -122,8 +127,8 @@ export function AiUsagePage() {
     {history.data?.totalCount === 0 && <Typography>За цими фільтрами операцій немає.</Typography>}
     {history.isLoading && <LoadingState />}
     {history.isError && <ErrorState message={getApiErrorMessage(history.error)} />}
-    {history.data && <Box sx={{ overflowX: 'auto' }}><Table className="admin-table"><TableHead><TableRow><TableCell>Дата і час</TableCell><TableCell>Операція</TableCell><TableCell>Модель</TableCell><TableCell>Статус</TableCell><TableCell>Вхідні</TableCell><TableCell>Вихідні</TableCell><TableCell>Усього</TableCell><TableCell>Тривалість</TableCell><TableCell>Вартість</TableCell></TableRow></TableHead><TableBody>{history.data.items.map((item) => <TableRow key={item.id}><TableCell>{new Date(item.startedAt).toLocaleString('uk-UA')}</TableCell><TableCell>{operationLabels[item.operation] ?? item.operation}</TableCell><TableCell>{item.model}</TableCell><TableCell><Chip size="small" color={item.status === 'Succeeded' ? 'success' : 'default'} label={statusLabels[item.status]} /></TableCell><TableCell align="right">{item.inputTokens == null ? '—' : count(item.inputTokens)}</TableCell><TableCell align="right">{item.outputTokens == null ? '—' : count(item.outputTokens)}</TableCell><TableCell align="right">{item.totalTokens == null ? '—' : count(item.totalTokens)}</TableCell><TableCell align="right">{duration(item.durationMilliseconds)}</TableCell><TableCell>{money(item.estimatedCostUsd)}</TableCell></TableRow>)}</TableBody></Table></Box>}
+    {history.data && <Box sx={{ overflowX: 'auto' }}><Table size="small" aria-label="Історія операцій AI" sx={{ minWidth: 740, '& :is(th,td)': { fontVariantNumeric: 'tabular-nums' } }}><TableHead><TableRow><TableCell>Дата і час</TableCell><TableCell>Операція</TableCell><TableCell>Модель</TableCell><TableCell>Статус</TableCell><TableCell>Вхідні</TableCell><TableCell>Вихідні</TableCell><TableCell>Усього</TableCell><TableCell>Тривалість</TableCell><TableCell>Вартість</TableCell></TableRow></TableHead><TableBody>{history.data.items.map((item) => <TableRow key={item.id}><TableCell>{new Date(item.startedAt).toLocaleString('uk-UA')}</TableCell><TableCell>{operationLabels[item.operation] ?? item.operation}</TableCell><TableCell>{item.model}</TableCell><TableCell><Chip size="small" color={item.status === 'Succeeded' ? 'success' : 'default'} label={statusLabels[item.status]} /></TableCell><TableCell align="right">{item.inputTokens == null ? '—' : count(item.inputTokens)}</TableCell><TableCell align="right">{item.outputTokens == null ? '—' : count(item.outputTokens)}</TableCell><TableCell align="right">{item.totalTokens == null ? '—' : count(item.totalTokens)}</TableCell><TableCell align="right">{duration(item.durationMilliseconds)}</TableCell><TableCell>{money(item.estimatedCostUsd)}</TableCell></TableRow>)}</TableBody></Table></Box>}
     {history.data && history.data.totalPages > 1 && <Pagination page={history.data.page} count={history.data.totalPages} onChange={(_, page) => update({ page })} />}
     </DashboardSection>
-  </Stack>;
+  </Dashboard>;
 }

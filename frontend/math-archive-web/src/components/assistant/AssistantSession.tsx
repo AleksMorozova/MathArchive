@@ -4,6 +4,8 @@ import { askAssistant, getAssistantStatus } from '../../api/aiApi';
 import { ApiError } from '../../api/apiErrors';
 import type { AssistantAnswer } from '../../types/assistant';
 
+export type AssistantDraft = { question: string; grade?: string; topic?: string; material?: { id: string; title: string } };
+
 export type ChatMessage = { id: number; role: 'student'; text: string } |
   { id: number; role: 'assistant'; answer: AssistantAnswer } | { id: number; role: 'error'; text: string };
 export function assistantErrorMessage(error: unknown): string {
@@ -31,15 +33,20 @@ function useSession() {
   const [question, setQuestion] = useState('');
   const [grade, setGrade] = useState('');
   const [topic, setTopic] = useState('');
+  const [contextual, setContextual] = useState(false);
+  const [material, setMaterial] = useState<AssistantDraft['material']>();
+  const [proposal, setProposal] = useState<AssistantDraft>();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const controller = useRef<AbortController | null>(null);
   const busy = useRef(false);
   const sequence = useRef(0);
   const cancelled = useRef(false);
   useEffect(() => () => controller.current?.abort(), []);
-  const answer = useMutation({ mutationFn: async (input: { question: string; grade?: number; topic?: string }) => {
+  const answer = useMutation({ mutationFn: async (input: { question: string; grade?: number; topic?: string; materialId?: string }) => {
     controller.current = new AbortController(); cancelled.current = false;
-    return askAssistant(input.question, input.grade, input.topic, controller.current.signal);
+    return input.materialId
+      ? askAssistant(input.question, input.grade, input.topic, controller.current.signal, input.materialId)
+      : askAssistant(input.question, input.grade, input.topic, controller.current.signal);
   }, retry: false,
   onSuccess: result => { const id = ++sequence.current; setMessages(previous => [...previous, { id, role: 'assistant', answer: result }]); },
   onError: error => { const id = ++sequence.current; const text = cancelled.current ? 'Запит скасовано. Можеш поставити інше запитання.' : assistantErrorMessage(error); setMessages(previous => [...previous, { id, role: 'error', text }]); },
@@ -51,10 +58,28 @@ function useSession() {
     const id = ++sequence.current;
     setMessages(previous => [...previous, { id, role: 'student', text }]);
     setQuestion('');
-    answer.mutate({ question: text, grade: grade ? Number(grade) : undefined, topic: topic.trim() || undefined });
+    answer.mutate({ question: text, grade: grade ? Number(grade) : undefined, topic: topic.trim() || undefined, materialId: material?.id });
+    if (contextual) { setGrade(''); setTopic(''); setContextual(false); }
+    setMaterial(undefined); setProposal(undefined);
+  };
+  const applyDraft = (draft: AssistantDraft) => {
+    setContextual(true);
+    setQuestion(draft.question.slice(0, status.data?.maxPromptLength ?? 2000));
+    setGrade(draft.grade ?? ''); setTopic(draft.topic ?? ''); setMaterial(draft.material); setProposal(undefined);
+  };
+  const offerDraft = (draft?: AssistantDraft) => {
+    if (!draft) {
+      if (contextual && !question.trim()) {
+        setGrade(''); setTopic(''); setMaterial(undefined); setContextual(false);
+      }
+      setProposal(undefined);
+      return;
+    }
+    if (question.trim()) setProposal(draft);
+    else applyDraft(draft);
   };
   const cancel = () => { cancelled.current = true; controller.current?.abort(); };
-  return { status, available, question, setQuestion, grade, setGrade, topic, setTopic, messages, submit, cancel, pending: answer.isPending, maxPromptLength: status.data?.maxPromptLength ?? 2000 };
+  return { status, available, question, setQuestion, grade, setGrade, topic, setTopic, messages, submit, cancel, pending: answer.isPending, material, setMaterial, proposal, setProposal, applyDraft, offerDraft, maxPromptLength: status.data?.maxPromptLength ?? 2000 };
 }
 const SessionContext = createContext<ReturnType<typeof useSession> | null>(null);
 export function AssistantSessionProvider({ children }: { children: ReactNode }) {

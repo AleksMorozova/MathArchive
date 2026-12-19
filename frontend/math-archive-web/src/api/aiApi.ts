@@ -41,8 +41,8 @@ export async function getAiUsageHistory(filters: AiUsageFilters, signal?: AbortS
 export async function getAssistantStatus(signal?: AbortSignal) {
   return (await httpClient.get<{ enabled: boolean; maxPromptLength: number }>('/api/assistant/status', { signal })).data;
 }
-export async function askAssistant(question: string, grade?: number, topic?: string, signal?: AbortSignal) {
-  return (await httpClient.post<import('../types/assistant').AssistantAnswer>('/api/assistant/query', { question, grade, topic }, { signal, timeout: 125000 })).data;
+export async function askAssistant(question: string, grade?: number, topic?: string, signal?: AbortSignal, materialId?: string) {
+  return (await httpClient.post<import('../types/assistant').AssistantAnswer>('/api/assistant/query', { question, grade, topic, ...(materialId ? { materialId } : {}) }, { signal, timeout: 125000 })).data;
 }
 export async function getAssistantSettings(signal?: AbortSignal) {
   return (await httpClient.get<import('../types/assistant').AssistantSettings>('/api/admin/assistant/settings', { signal })).data;

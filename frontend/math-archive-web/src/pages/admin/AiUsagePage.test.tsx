@@ -41,7 +41,7 @@ describe('AiUsagePage', () => {
 
     expect(await screen.findByText('Запитів за вибраний період')).toBeInTheDocument();
     expect(screen.getByText('Орієнтовна вартість за вибраний період')).toBeInTheDocument();
-    expect(screen.getByText(money(0.0009092).replace(/\s/g, ' '))).toBeInTheDocument();
+    expect(screen.getByText((_, element) => element?.tagName === 'P' && element.textContent?.replace(/\s/g, ' ') === money(0.0009092).replace(/\s/g, ' '))).toBeInTheDocument();
     expect(screen.queryByText('Запитів за сьогодні')).not.toBeInTheDocument();
     expect(screen.queryByText('Запитів за місяць')).not.toBeInTheDocument();
   });

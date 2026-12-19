@@ -206,3 +206,12 @@
 .nora-preview output { display: block; }
 .nora-zone:has([data-debug-geometry]) { outline: 1px dashed #bf5a28; }
 .nora[data-debug-geometry] .nora-art { outline: 1px solid #315b80; }
+
+.page-shell[data-assistant-full="true"] .nora {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.page-shell[data-assistant-open="true"] .nora-footer .nora {
+  order: -1;
+}

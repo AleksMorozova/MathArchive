@@ -1,14 +1,18 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import CloseIcon from '@mui/icons-material/Close';
 import { Box, Button, Dialog, DialogContent, DialogTitle, FormControlLabel, IconButton, Stack, Switch, useMediaQuery, useTheme } from '@mui/material';
+import type { AssistantDraft } from '../assistant/AssistantSession';
+import { dailyMathFact } from './dailyMathFact';
 import { NoraDiary } from './NoraDiary';
 import type { useNoraMaterialHistory } from './useNoraMaterialHistory';
 import './noraDiary.css';
 
-export function NoraNotebook({ history, onClose, onNavigate, restoreFocus = false }: {
+export function NoraNotebook({ history, onClose, onNavigate, onExplore, restoreFocus = false }: {
   history: ReturnType<typeof useNoraMaterialHistory>;
+  onExplore?: (draft: AssistantDraft) => void;
   onClose: () => void; onNavigate: () => void; restoreFocus?: boolean;
 }) {
+  const [fact] = useState(() => dailyMathFact(new Date()));
   const title = useId();
   const subtitle = useId();
   const [confirm, setConfirm] = useState(false);
@@ -45,6 +49,15 @@ export function NoraNotebook({ history, onClose, onNavigate, restoreFocus = fals
           <Button color="error" onClick={() => finishClear(true)}>Очистити історію</Button>
         </Stack>
       </section> : <>
+        <Box component="section" sx={{ mb: 2, px: 2, py: 1, border: '1px solid', borderColor: 'divider', borderRadius: '12px' }}>
+          <h2>Математичний факт дня</h2>
+          <p>{fact.explanation}</p>
+          <details><summary>Спробувати коротку задачу</summary>
+            <p>{fact.challenge}</p>
+            <details><summary>Показати пояснення</summary><p>{fact.solution}</p></details>
+          </details>
+          {onExplore && <Button size="small" onClick={() => onExplore({ question: fact.question })}>Дізнатися більше з AI-помічником</Button>}
+        </Box>
         <NoraDiary materials={history.materials} enabled={history.enabled} onNavigate={onNavigate} onRemove={history.remove} />
         <Box component="footer" className="nora-history-privacy">
           <p>Історія переглядів зберігається лише в цьому браузері.</p>
