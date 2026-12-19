@@ -14,5 +14,6 @@ public sealed class DocumentFormRequest
     [System.ComponentModel.DataAnnotations.RegularExpression("^[a-fA-F0-9]{64}$")]
     public string? ExpectedContentHash { get; init; }
     public DateTimeOffset? ExpectedUpdatedAt { get; init; }
+    public Guid? UploadId { get; init; }
     public IFormFile? File { get; init; }
 }

@@ -73,6 +73,11 @@ public sealed class StorageAuditServiceTests
         public Task<Document?> GetByIdAsync(Guid id, bool track, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<IReadOnlyList<Document>> GetByGradeAsync(int grade, bool track, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<IReadOnlyList<string>> GetTopicsAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task WithStoredFileLockAsync(string storedFileName, Func<Task> operation, CancellationToken ct) => operation();
+        public async Task<bool> IsStoredFileReferencedAsync(string storedFileName, CancellationToken ct) =>
+            (await GetStorageReferencesAsync(ct)).Any(x => x.StoredFileName == storedFileName);
+        public Task LockReviewedUploadAsync(string hash, string fileName, CancellationToken ct) => throw new NotSupportedException();
+        public Task RecordDownloadAsync(Document document, CancellationToken ct) => throw new NotSupportedException();
         public void Add(Document document) => throw new NotSupportedException();
         public void Remove(Document document) => throw new NotSupportedException();
         public Task SaveChangesAsync(CancellationToken cancellationToken) => throw new NotSupportedException();

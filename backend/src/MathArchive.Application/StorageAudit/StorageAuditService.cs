@@ -28,19 +28,19 @@ public sealed class StorageAuditService(
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            // Re-read references immediately before each delete. Valid referenced content wins
-            // over perfect cleanup if an upload completed after the initial audit.
-            var references = await documentRepository.GetStorageReferencesAsync(cancellationToken);
-            if (references.Any(reference => FileNameEquals(reference.StoredFileName, orphan.StoredFileName)))
+            await documentRepository.WithStoredFileLockAsync(orphan.StoredFileName, async () =>
             {
-                logger.LogInformation("Skipped orphan candidate {StoredFileName} because it became referenced.", orphan.StoredFileName);
-                continue;
-            }
+                if (await documentRepository.IsStoredFileReferencedAsync(orphan.StoredFileName, cancellationToken))
+                {
+                    logger.LogInformation("Skipped orphan candidate {StoredFileName} because it became referenced.", orphan.StoredFileName);
+                    return;
+                }
 
-            await fileStorage.DeleteAsync(orphan.StoredFileName, cancellationToken);
-            deletedCount++;
-            reclaimedBytes += orphan.FileSize;
-            logger.LogInformation("Deleted orphaned material file {StoredFileName} ({FileSize} bytes).", orphan.StoredFileName, orphan.FileSize);
+                await fileStorage.DeleteAsync(orphan.StoredFileName, cancellationToken);
+                deletedCount++;
+                reclaimedBytes += orphan.FileSize;
+                logger.LogInformation("Deleted orphaned material file {StoredFileName} ({FileSize} bytes).", orphan.StoredFileName, orphan.FileSize);
+            }, cancellationToken);
         }
 
         return new StorageCleanupResult(deletedCount, reclaimedBytes, await AuditAsync(cancellationToken));
@@ -81,7 +81,4 @@ public sealed class StorageAuditService(
             orphans,
             mismatches);
     }
-
-    private static bool FileNameEquals(string left, string right) =>
-        string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
 }

@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createDocument, getDocument, updateDocument } from '../../api/documentsApi';
+import { ApiError } from '../../api/apiErrors';
 import { queryKeys } from '../../api/queryKeys';
 import { DocumentFormPage } from './DocumentFormPage';
 
@@ -150,7 +151,12 @@ describe('DocumentFormPage', () => {
     expect(screen.getByText('criteria.pdf')).toBeInTheDocument();
     expect(screen.getByLabelText('Назва')).toHaveValue('Критерії оцінювання');
     expect(screen.getByLabelText('Тема')).toHaveValue('Оцінювання');
-    expect(screen.getByRole('button', { name: 'Повторити' })).toBeInTheDocument();
+    vi.mocked(createDocument).mockResolvedValueOnce(createLoadedDocument());
+    await user.click(screen.getByRole('button', { name: 'Повторити' }));
+    await waitFor(() => expect(createDocument).toHaveBeenCalledTimes(2));
+    const [first, retry] = vi.mocked(createDocument).mock.calls;
+    expect(first[0].get('uploadId')).toMatch(/^[0-9a-f-]{36}$/i);
+    expect(retry[0].get('uploadId')).toBe(first[0].get('uploadId'));
   });
 
   it('shows a loading state instead of the edit form while the document is loading', () => {
@@ -235,11 +241,35 @@ describe('DocumentFormPage', () => {
     act(() => {
       queryClient.setQueryData(queryKeys.document('document-id'), {
         ...createLoadedDocument(),
-        title: 'Назва після фонового оновлення'
+        title: 'Назва після фонового оновлення',
+        updatedAt: '2026-01-02T00:00:00Z'
       });
     });
 
     expect(screen.getByLabelText('Назва')).toHaveValue('Моя незбережена назва');
+    vi.mocked(updateDocument).mockResolvedValueOnce(createLoadedDocument());
+    await user.click(screen.getByRole('button', { name: 'Зберегти зміни' }));
+    await waitFor(() => expect(updateDocument).toHaveBeenCalled());
+    expect(vi.mocked(updateDocument).mock.calls[0][1].get('expectedUpdatedAt')).toBe(createLoadedDocument().updatedAt);
+  });
+
+  it('refreshes the cached document after a conflict and preserves the unsaved draft', async () => {
+    const user = userEvent.setup();
+    const queryClient = createQueryClient();
+    const initial = createLoadedDocument();
+    const latest = { ...initial, title: 'Оновлений матеріал', updatedAt: '2026-01-02T00:00:00Z' };
+    vi.mocked(getDocument).mockResolvedValueOnce(initial).mockResolvedValueOnce(latest);
+    vi.mocked(updateDocument).mockRejectedValueOnce(new ApiError('Conflict', { status: 409 }));
+
+    renderForm(queryClient, 'edit');
+    const title = await screen.findByDisplayValue(initial.title);
+    await user.clear(title);
+    await user.type(title, 'Моя чернетка');
+    await user.click(screen.getByRole('button', { name: 'Зберегти зміни' }));
+
+    expect(await screen.findByText(/Матеріал змінився. Відкрийте форму заново/)).toBeInTheDocument();
+    await waitFor(() => expect(queryClient.getQueryData(queryKeys.document(initial.id))).toEqual(latest));
+    expect(screen.getByLabelText('Назва')).toHaveValue('Моя чернетка');
   });
 
   it('invalidates document lists and the edited document detail after a successful update', async () => {

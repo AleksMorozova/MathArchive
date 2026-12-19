@@ -16,9 +16,9 @@ public sealed class Document
         string storedFileName,
         string contentType,
         long fileSize,
-        DateTimeOffset createdAt, string? contentHash = null)
+        DateTimeOffset createdAt, string? contentHash = null, Guid? id = null)
     {
-        Id = Guid.NewGuid();
+        Id = id ?? Guid.NewGuid();
         Title = title.Trim();
         Description = string.IsNullOrWhiteSpace(description) ? null : description.Trim();
         Grade = grade;

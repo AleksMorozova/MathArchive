@@ -12,7 +12,7 @@ import { schoolGrades } from '../../constants/grades';
 import { documentFormData, documentFormSchema, type DocumentForm } from './documentForm';
 import { gradeLabel, type Result } from './localReconciliation';
 
-type Draft = { row: Result; form: DocumentForm; saved?: boolean; error?: string };
+type Draft = { uploadId: string; row: Result; form: DocumentForm; saved?: boolean; error?: string };
 
 export function ReconciliationUploadDialog({ rows, maximumTrainerSize, onClose }: {
   rows: Result[]; maximumTrainerSize: number; onClose: (changed: boolean) => void;
@@ -22,7 +22,7 @@ export function ReconciliationUploadDialog({ rows, maximumTrainerSize, onClose }
     const file = row.local!.file;
     const trainer = /\.html$/i.test(file.name);
     const grade = row.grade === 'unknown' ? null : row.grade;
-    return { row, form: {
+    return { uploadId: crypto.randomUUID(), row, form: {
       file, title: file.name.replace(/\.[^.]+$/, '').slice(0, 200), description: '', topic: '',
       grade, materialScope: row.grade === null ? 'general' : 'grade',
       documentType: trainer ? 'InteractiveTrainer' : '', trainerGrades: grade === null ? [] : [grade], trainerPublished: true
@@ -62,6 +62,7 @@ export function ReconciliationUploadDialog({ rows, maximumTrainerSize, onClose }
         if (item.saved) continue;
         setIndex(at);
         const data = documentFormData(item.form);
+        data.append('uploadId', item.uploadId);
         if (item.row.hash) data.append('expectedContentHash', item.row.hash);
         try {
           await createDocument(data, setProgress);
