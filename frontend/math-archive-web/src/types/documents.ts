@@ -16,6 +16,7 @@ export interface DocumentDto {
   grade: number | null;
   trainerGrades?: number[];
   trainerPublished?: boolean;
+  isActive?: boolean;
   topic: string;
   documentType: DocumentType;
   originalFileName: string;
@@ -36,6 +37,8 @@ export interface PagedResult<T> {
 }
 
 export interface DocumentFilters {
+  admin?: boolean;
+  isActive?: boolean;
   search?: string;
   grade?: string;
   topic?: string;

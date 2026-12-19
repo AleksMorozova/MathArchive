@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Outlet, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { StrictMode } from 'react';
+import { ApiError } from '../api/apiErrors';
 import { authStorage } from '../api/authStorage';
 import { downloadDocument, getDocumentFile } from '../api/documentsApi';
 import { DocumentCard } from '../components/DocumentCard';
@@ -27,6 +28,37 @@ vi.mock('../api/documentsApi', async () => {
 const useDocumentMock = vi.mocked(useDocument);
 
 describe('DocumentDetailsPage', () => {
+  it('shows an unavailable direct link even if an older detail is cached', () => {
+    useDocumentMock.mockReturnValue({
+      isLoading: false, isError: true, data: createDocument(),
+      error: new ApiError('Missing', { status: 404 })
+    } as unknown as ReturnType<typeof useDocument>);
+    render(<MemoryRouter initialEntries={['/materials/document-id']}><Routes>
+      <Route path="/materials/:id" element={<DocumentDetailsPage />} />
+    </Routes></MemoryRouter>);
+    expect(screen.getByText('Матеріал наразі недоступний')).toBeVisible();
+    expect(screen.getByRole('link', { name: 'Перейти до матеріалів' })).toHaveAttribute('href', '/materials');
+    expect(screen.queryByRole('button', { name: 'Завантажити файл' })).not.toBeInTheDocument();
+    expect(getDocumentFile).not.toHaveBeenCalled();
+  });
+
+  it('previews a hidden trainer only through the protected sandboxed view', async () => {
+    const document = { ...createDocument(), documentType: 'InteractiveTrainer', isActive: false, contentType: 'text/html' } as const;
+    useDocumentMock.mockReturnValue({
+      isLoading: false, isError: false, data: document
+    } as ReturnType<typeof useDocument>);
+    vi.mocked(getDocumentFile).mockResolvedValue({ text: async () => '<html><body>Тренажер</body></html>' } as Blob);
+    render(<MemoryRouter initialEntries={['/admin/documents/document-id']}><Routes>
+      <Route path="/admin/documents/:id" element={<DocumentDetailsPage admin />} />
+    </Routes></MemoryRouter>);
+    expect(screen.getByText('Прихований', { exact: true })).toBeVisible();
+    const frame = await screen.findByTitle(document.title);
+    expect(frame).toHaveAttribute('sandbox', '');
+    expect(frame.getAttribute('srcdoc')).toContain('Content-Security-Policy');
+    expect(getDocumentFile).toHaveBeenCalledWith(document.id, expect.any(AbortSignal), true);
+    expect(useDocument).toHaveBeenCalledWith(document.id, true);
+  });
+
   it('shows the complete long title once and places its download before secondary information for a direct link', () => {
     const title = 'Додавання і віднімання дробів з різними знаменниками. Самостійна робота для тематичного оцінювання';
     const description = 'Зведіть дроби до спільного знаменника.';

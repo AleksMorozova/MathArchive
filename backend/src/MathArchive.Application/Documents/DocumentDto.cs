@@ -15,4 +15,6 @@ public sealed record DocumentDto(
     DateTimeOffset CreatedAt,
     DateTimeOffset UpdatedAt,
     int DownloadCount,
-    int DisplayOrder, int[]? TrainerGrades = null, bool TrainerPublished = true);
+    int DisplayOrder, int[]? TrainerGrades = null, bool TrainerPublished = true, bool IsActive = true);
+
+public sealed record PublicDocumentSitemapEntry(Guid Id, DateTimeOffset UpdatedAt);

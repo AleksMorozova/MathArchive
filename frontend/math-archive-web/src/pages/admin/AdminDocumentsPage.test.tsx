@@ -3,14 +3,17 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { deleteDocument, getDocuments } from '../../api/documentsApi';
+import { deleteDocument, getDocuments, setDocumentActivation } from '../../api/documentsApi';
 import { queryKeys } from '../../api/queryKeys';
 import { AdminDocumentsPage } from './AdminDocumentsPage';
 import { presetDates } from '../../utils/analyticsDates';
 
 vi.mock('../../api/documentsApi', () => ({
   deleteDocument: vi.fn(async () => undefined),
-  getDocuments: vi.fn()
+  getDocuments: vi.fn(),
+  getTopics: vi.fn(async () => []),
+  getDocumentActivationCounts: vi.fn(async () => ({ total: 1, active: 1, hidden: 0 })),
+  setDocumentActivation: vi.fn(async () => undefined)
 }));
 
 describe('AdminDocumentsPage', () => {
@@ -66,13 +69,51 @@ describe('AdminDocumentsPage', () => {
     );
 
     await screen.findByText('Пам’ятка з геометрії');
-    await user.click(screen.getByRole('button', { name: 'Видалити' }));
-    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Видалити' }));
+    await user.click(screen.getByRole('button', { name: 'Видалити назавжди' }));
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Видалити назавжди' }));
 
     await waitFor(() => expect(deleteDocument).toHaveBeenCalled());
     expect(vi.mocked(deleteDocument).mock.calls[0][0]).toBe('document-id');
     expect(removeQueries).toHaveBeenCalledWith({ queryKey: queryKeys.document('document-id') });
     expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ['documents'] });
+  });
+
+  it('hides a material through confirmation and sends the status filter to the server', async () => {
+    const user = userEvent.setup();
+    const queryClient = createQueryClient();
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
+    renderPage(queryClient);
+
+    await screen.findByRole('button', { name: 'Приховати' });
+    await user.click(screen.getByRole('button', { name: 'Приховати' }));
+    expect(setDocumentActivation).not.toHaveBeenCalled();
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Приховати матеріал' }));
+    expect(await screen.findByText('Матеріал приховано.')).toBeVisible();
+    expect(setDocumentActivation).toHaveBeenCalledWith('document-id', false);
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: queryKeys.document('document-id') });
+
+    await user.click(await screen.findByRole('combobox', { name: /Статус матеріалу/ }));
+    await user.click(screen.getByRole('option', { name: 'Приховані' }));
+    await waitFor(() => expect(getDocuments).toHaveBeenLastCalledWith(
+      expect.objectContaining({ admin: true, isActive: false, page: 1 }), expect.any(AbortSignal)));
+  });
+
+  it('restores a hidden material and prevents a second submission while pending', async () => {
+    const user = userEvent.setup();
+    let complete!: () => void;
+    vi.mocked(setDocumentActivation).mockReturnValueOnce(new Promise<void>(resolve => { complete = resolve; }));
+    vi.mocked(getDocuments).mockResolvedValue({
+      items: [{ ...createDocument(), isActive: false }], page: 1, pageSize: 12, totalCount: 1, totalPages: 1
+    });
+    renderPage(createQueryClient());
+
+    expect(await screen.findByText('Прихований', { exact: true })).toBeVisible();
+    const restore = screen.getByRole('button', { name: 'Відновити доступ' });
+    await user.dblClick(restore);
+    expect(restore).toBeDisabled();
+    expect(setDocumentActivation).toHaveBeenCalledExactlyOnceWith('document-id', true);
+    complete();
+    expect(await screen.findByText('Доступ до матеріалу відновлено.')).toBeVisible();
   });
 
   it('does not trigger a pending delete mutation twice', async () => {
@@ -83,8 +124,8 @@ describe('AdminDocumentsPage', () => {
     renderPage(queryClient);
 
     await screen.findByText('Пам’ятка з геометрії');
-    await user.click(screen.getByRole('button', { name: 'Видалити' }));
-    await user.dblClick(within(screen.getByRole('dialog')).getByRole('button', { name: 'Видалити' }));
+    await user.click(screen.getByRole('button', { name: 'Видалити назавжди' }));
+    await user.dblClick(within(screen.getByRole('dialog')).getByRole('button', { name: 'Видалити назавжди' }));
 
     await waitFor(() => expect(deleteDocument).toHaveBeenCalledTimes(1));
     expect(within(screen.getByRole('dialog')).getByRole('button', { name: 'Видаляємо…' })).toBeDisabled();
@@ -94,17 +135,26 @@ describe('AdminDocumentsPage', () => {
   it('moves to the previous page after deleting the only item on page two', async () => {
     const user = userEvent.setup();
     const queryClient = createQueryClient();
-    vi.mocked(getDocuments).mockImplementation(async (filters) => filters.page === 2
-      ? { items: [{ ...createDocument(), id: 'page-two-document', title: 'Останній матеріал' }], page: 2, pageSize: 12, totalCount: 13, totalPages: 2 }
-      : { items: [createDocument()], page: 1, pageSize: 12, totalCount: 12, totalPages: 2 });
+    vi.mocked(getDocuments).mockImplementation(async (filters) => {
+      const deleted = vi.mocked(deleteDocument).mock.calls.length > 0;
+      return {
+        items: filters.page === 1 ? [createDocument()] : deleted ? [] : [
+          { ...createDocument(), id: 'page-two-document', title: 'Останній матеріал' }
+        ],
+        page: filters.page,
+        pageSize: 12,
+        totalCount: deleted ? 12 : 13,
+        totalPages: deleted ? 1 : 2
+      };
+    });
 
     renderPage(queryClient);
 
     await screen.findByText('Пам’ятка з геометрії');
     await user.click(screen.getByRole('button', { name: /2/ }));
     await screen.findByText('Останній матеріал');
-    await user.click(screen.getByRole('button', { name: 'Видалити' }));
-    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Видалити' }));
+    await user.click(screen.getByRole('button', { name: 'Видалити назавжди' }));
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Видалити назавжди' }));
 
     expect(await screen.findByText('Пам’ятка з геометрії')).toBeInTheDocument();
     await waitFor(() => expect(getDocuments).toHaveBeenLastCalledWith(
@@ -127,8 +177,8 @@ describe('AdminDocumentsPage', () => {
     renderPage(queryClient);
 
     expect(await screen.findByText('Знайдено матеріалів: 4')).toBeInTheDocument();
-    expect(screen.queryByLabelText('Тема')).not.toBeInTheDocument();
-    expect(screen.queryByLabelText('Тип матеріалу')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Тема')).toBeVisible();
+    expect(screen.getByLabelText('Тип матеріалу')).toBeVisible();
     expect(getDocuments).toHaveBeenCalledWith(
       expect.objectContaining({ sort: 'CreatedAtDescending', page: 1 }),
       expect.any(AbortSignal)

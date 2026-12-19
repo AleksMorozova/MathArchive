@@ -456,7 +456,7 @@ public sealed class DocumentServiceTests
                 .ToList());
         }
 
-        public Task<IReadOnlyList<string>> GetTopicsAsync(CancellationToken cancellationToken)
+        public Task<IReadOnlyList<string>> GetTopicsAsync(CancellationToken cancellationToken, bool admin = false)
         {
             return Task.FromResult<IReadOnlyList<string>>(["Алгебра"]);
         }

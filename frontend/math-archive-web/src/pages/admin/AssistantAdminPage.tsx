@@ -156,7 +156,7 @@ export function AssistantAdminPage({ protectNavigation = false }: { protectNavig
       {extraction.isLoading && <LoadingState />}
       {extraction.isError && <Alert severity="error">{getApiErrorMessage(extraction.error)}</Alert>}
       {extraction.data && <Typography>Спосіб: {extraction.data.extractionMethod || '—'} · Статус: {extraction.data.extractionStatus || '—'} · Час: {extraction.data.extractedAt ? new Date(extraction.data.extractedAt).toLocaleString('uk-UA') : '—'}{extraction.data.extractionError ? ` · Помилка: ${extraction.data.extractionError}` : ''}</Typography>}
-      {material && <Button component="a" href={`/materials/${material}`} target="_blank" rel="noopener noreferrer">Переглянути матеріал</Button>}
+      {material && <Button component="a" href={`/admin/documents/${material}`} target="_blank" rel="noopener noreferrer">Переглянути матеріал</Button>}
       {material && <Typography>Стан індексації: {rag.data.materials.find(r => r.materialId === material)?.status || 'Pending'}</Typography>}
       <Button disabled={!rag.data.materials.find(r => r.materialId === material)?.visionEligible || processing || approved.isPending || !draft?.ragEnabled} onClick={() => setVisionConfirmation(material)}>Розпізнати вибраний матеріал</Button>
       <Button disabled={!material || processing || approved.isPending || !draft?.ragEnabled || rag.data.materials.find(r => r.materialId === material)?.status === 'Indexing'} onClick={() => schedule.mutate(material)}>Повторити індексацію</Button>

@@ -37,15 +37,27 @@ public sealed class DocumentService(
             result.TotalPages);
     }
 
-    public async Task<DocumentDto?> GetByIdAsync(Guid id, CancellationToken cancellationToken, bool includeUnpublished = false)
+    public async Task<DocumentDto?> GetByIdAsync(Guid id, CancellationToken cancellationToken, bool includeNonPublic = false)
     {
-        var document = await documentRepository.GetByIdAsync(id, track: false, cancellationToken);
-        return document is null || (!includeUnpublished && document.DocumentType == DocumentType.InteractiveTrainer && !document.TrainerPublished) ? null : DocumentMapper.ToDto(document);
+        var document = await GetReadableDocumentAsync(id, includeNonPublic, cancellationToken);
+        return document is null ? null : DocumentMapper.ToDto(document);
     }
 
-    public Task<IReadOnlyList<string>> GetTopicsAsync(CancellationToken cancellationToken)
+    public Task<bool> SetActivationAsync(Guid id, bool isActive, CancellationToken ct) =>
+        documentRepository.SetActivationAsync(id, isActive, clock.UtcNow, ct);
+
+    public Task<IReadOnlyList<PublicDocumentSitemapEntry>> GetPublicSitemapAsync(CancellationToken ct) =>
+        documentRepository.GetPublicSitemapAsync(ct);
+
+    public Task<DocumentActivationCounts> GetActivationCountsAsync(CancellationToken ct) =>
+        documentRepository.GetActivationCountsAsync(ct);
+
+    private Task<Document?> GetReadableDocumentAsync(Guid id, bool admin, CancellationToken ct) =>
+        admin ? documentRepository.GetByIdAsync(id, track: false, ct) : documentRepository.GetPublicByIdAsync(id, ct);
+
+    public Task<IReadOnlyList<string>> GetTopicsAsync(CancellationToken cancellationToken, bool admin = false)
     {
-        return documentRepository.GetTopicsAsync(cancellationToken);
+        return documentRepository.GetTopicsAsync(cancellationToken, admin);
     }
 
     public async Task<IReadOnlyList<DocumentDto>> GetOrderForGradeAsync(int grade, CancellationToken cancellationToken)
@@ -234,20 +246,20 @@ public sealed class DocumentService(
         return true;
     }
 
-    public async Task<DocumentDownload?> PrepareDownloadAsync(Guid id, CancellationToken cancellationToken, bool includeUnpublished = false)
+    public async Task<DocumentDownload?> PrepareDownloadAsync(Guid id, CancellationToken cancellationToken, bool includeNonPublic = false)
     {
-        return await PrepareFileAsync(id, incrementDownloadCount: true, cancellationToken, includeUnpublished);
+        return await PrepareFileAsync(id, incrementDownloadCount: true, cancellationToken, includeNonPublic);
     }
 
-    public async Task<DocumentDownload?> PreparePreviewAsync(Guid id, CancellationToken cancellationToken, bool includeUnpublished = false)
+    public async Task<DocumentDownload?> PreparePreviewAsync(Guid id, CancellationToken cancellationToken, bool includeNonPublic = false)
     {
-        return await PrepareFileAsync(id, incrementDownloadCount: false, cancellationToken, includeUnpublished);
+        return await PrepareFileAsync(id, incrementDownloadCount: false, cancellationToken, includeNonPublic);
     }
 
-    private async Task<DocumentDownload?> PrepareFileAsync(Guid id, bool incrementDownloadCount, CancellationToken cancellationToken, bool includeUnpublished)
+    private async Task<DocumentDownload?> PrepareFileAsync(Guid id, bool incrementDownloadCount, CancellationToken cancellationToken, bool includeNonPublic)
     {
-        var document = await documentRepository.GetByIdAsync(id, track: false, cancellationToken);
-        if (document is null || (!includeUnpublished && document.DocumentType == DocumentType.InteractiveTrainer && !document.TrainerPublished))
+        var document = await GetReadableDocumentAsync(id, includeNonPublic, cancellationToken);
+        if (document is null)
         {
             return null;
         }
@@ -256,8 +268,8 @@ public sealed class DocumentService(
         if (stream is null)
         {
             // The file may have been replaced between reading metadata and opening it.
-            var current = await documentRepository.GetByIdAsync(id, track: false, cancellationToken);
-            if (current is null || (!includeUnpublished && current.DocumentType == DocumentType.InteractiveTrainer && !current.TrainerPublished))
+            var current = await GetReadableDocumentAsync(id, includeNonPublic, cancellationToken);
+            if (current is null)
                 return null;
 
             if (current.StoredFileName != document.StoredFileName)
@@ -275,6 +287,12 @@ public sealed class DocumentService(
 
         try
         {
+            if (!includeNonPublic && await documentRepository.GetPublicByIdAsync(id, cancellationToken) is null)
+            {
+                await stream.DisposeAsync();
+                return null;
+            }
+
             if (incrementDownloadCount)
             {
                 await documentRepository.RecordDownloadAsync(document, cancellationToken);

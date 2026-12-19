@@ -7,7 +7,7 @@ namespace MathArchive.Infrastructure.Persistence;
 public sealed class AnalyticsRepository(MathArchiveDbContext dbContext) : IAnalyticsRepository
 {
     public Task<bool> DocumentExistsAsync(Guid id, CancellationToken cancellationToken) =>
-        dbContext.Documents.AnyAsync(x => x.Id == id, cancellationToken);
+        dbContext.Documents.Where(MathArchive.Domain.Documents.Document.PublicVisibility).AnyAsync(x => x.Id == id, cancellationToken);
 
     public async Task AddAsync(AnalyticsEvent analyticsEvent, CancellationToken cancellationToken)
     {

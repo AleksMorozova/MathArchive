@@ -15,6 +15,8 @@ public sealed class DocumentConfiguration : IEntityTypeConfiguration<Document>
         builder.Property(x => x.Id).HasColumnName("id");
         builder.Property(x => x.Title).HasColumnName("title").HasMaxLength(200).IsRequired();
         builder.Property(x => x.Description).HasColumnName("description").HasMaxLength(2000);
+        builder.Property(x => x.IsActive).HasColumnName("is_active").HasDefaultValue(true);
+        builder.Property(x => x.DeactivatedAtUtc).HasColumnName("deactivated_at_utc");
         builder.Property(x => x.TrainerPublished).HasColumnName("trainer_published").HasDefaultValue(true).IsRequired();
         builder.Property(x => x.TrainerGrades).HasColumnName("trainer_grades").HasDefaultValueSql("ARRAY[]::integer[]").IsRequired();
         builder.Property(x => x.Grade).HasColumnName("grade");

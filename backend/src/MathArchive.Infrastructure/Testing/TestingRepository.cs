@@ -48,6 +48,9 @@ public sealed class TestingRepository(MathArchiveDbContext db, IClock clock) : I
     public Task<StudentTest?> FindTestAsync(Guid id, CancellationToken ct) => db.Set<StudentTest>().SingleOrDefaultAsync(t => t.Id == id, ct);
     public async Task SaveTestAsync(StudentTest t, CancellationToken ct)
     { if (db.Entry(t).State == EntityState.Detached) db.Add(t); await db.SaveChangesAsync(ct); }
+    public Task<bool> PublicDocumentExistsAsync(Guid id, CancellationToken ct) =>
+        db.Documents.Where(MathArchive.Domain.Documents.Document.PublicVisibility).AnyAsync(d => d.Id == id, ct);
+
     public Task<bool> DocumentExistsAsync(Guid id, CancellationToken ct) => db.Documents.AnyAsync(d => d.Id == id, ct);
     public async Task<bool> ImagesExistAsync(IReadOnlyCollection<Guid> ids, CancellationToken ct) => ids.Count == 0 || await db.Set<TestImage>().CountAsync(x => ids.Contains(x.Id), ct) == ids.Count;
     public async Task<TestAttempt> CreateAttemptAsync(TestAttempt a, bool allowRepeats, CancellationToken ct)

@@ -41,7 +41,9 @@ public sealed class TestingService(ITestingRepository repository, IClock clock,
     public async Task<PublicTestInfo> GetPublicAsync(Guid id, CancellationToken ct)
     {
         var t = await Find(id, false, ct); var d = Definition(t.DefinitionJson);
-        return new(t.Id, d.Title, d.Description, d.Grade, d.DocumentId, d.Questions.Count,
+        var documentId = d.DocumentId is { } materialId && await repository.PublicDocumentExistsAsync(materialId, ct)
+            ? d.DocumentId : null;
+        return new(t.Id, d.Title, d.Description, d.Grade, documentId, d.Questions.Count,
             d.Settings.TimeLimitMinutes, d.Settings.AvailableFrom, d.Settings.AvailableTo, d.Settings.AllowRepeats);
     }
     public async Task<AdminTest> SaveAsync(Guid? id, TestDefinition d, CancellationToken ct, bool publish = false)

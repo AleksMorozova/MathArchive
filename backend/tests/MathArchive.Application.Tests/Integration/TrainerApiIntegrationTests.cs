@@ -61,9 +61,11 @@ public sealed class TrainerApiIntegrationTests(ApiIntegrationFixture fixture) : 
             Assert.Equal(HttpStatusCode.NotFound, (await anonymous.GetAsync($"/api/documents/{document.Id}{suffix}")).StatusCode);
         var list = await anonymous.GetFromJsonAsync<PagedResult<DocumentDto>>("/api/documents?grade=5&includeUnpublished=true", fixture.JsonOptions);
         Assert.DoesNotContain(list!.Items, x => x.Id == document.Id);
-        Assert.Equal(HttpStatusCode.OK, (await admin.GetAsync($"/api/documents/{document.Id}")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await admin.GetAsync($"/api/admin/documents/{document.Id}")).StatusCode);
         // Admin preview must never serve a draft as executable application-origin HTML either.
-        Assert.Equal(HttpStatusCode.BadRequest, (await admin.GetAsync($"/api/documents/{document.Id}/preview")).StatusCode);
+        using var preview = await admin.GetAsync($"/api/admin/documents/{document.Id}/preview");
+        Assert.Equal(HttpStatusCode.OK, preview.StatusCode);
+        Assert.Contains("sandbox; default-src 'none'", preview.Headers.GetValues("Content-Security-Policy"));
         await using var factory = fixture.CreateFactoryWithConnectionString(fixture.ConnectionString, fixture.StorageRoot)
             .WithWebHostBuilder(builder => builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(
                 new Dictionary<string, string?> { ["Trainers:ContentOrigin"] = "https://trainers.example.net" })));
@@ -129,6 +131,13 @@ public sealed class TrainerApiIntegrationTests(ApiIntegrationFixture fixture) : 
         Assert.False(content.Headers.Contains("Set-Cookie"));
         Assert.Equal(HttpStatusCode.NotFound, (await isolated.GetAsync("/api/documents")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await isolated.PostAsJsonAsync("/api/auth/login", new { username = "admin", password = "irrelevant" })).StatusCode);
+
+        var activation = $"/api/admin/documents/{dto.Id}/activation";
+        Assert.Equal(HttpStatusCode.NoContent, (await admin.PatchAsJsonAsync(activation, new { isActive = false })).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await main.GetAsync($"/api/documents/{dto.Id}/trainer")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await isolated.GetAsync(launch["url"])).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await admin.PatchAsJsonAsync(activation, new { isActive = true })).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await isolated.GetAsync(launch["url"])).StatusCode);
 
         using var metadata = new MultipartFormDataContent();
         metadata.Add(new StringContent("Оновлений тренажер"), "title");

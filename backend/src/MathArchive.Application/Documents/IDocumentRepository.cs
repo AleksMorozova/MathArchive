@@ -9,9 +9,24 @@ public interface IDocumentRepository
 
     Task<Document?> GetByIdAsync(Guid id, bool track, CancellationToken cancellationToken);
 
+    async Task<Document?> GetPublicByIdAsync(Guid id, CancellationToken ct)
+    {
+        var document = await GetByIdAsync(id, track: false, ct);
+        return document is not null && Document.PublicVisibility.Compile()(document) ? document : null;
+    }
+
+    Task<bool> SetActivationAsync(Guid id, bool isActive, DateTimeOffset now, CancellationToken ct) =>
+        throw new NotSupportedException();
+
+    Task<IReadOnlyList<PublicDocumentSitemapEntry>> GetPublicSitemapAsync(CancellationToken ct) =>
+        throw new NotSupportedException();
+
+    Task<DocumentActivationCounts> GetActivationCountsAsync(CancellationToken ct) =>
+        throw new NotSupportedException();
+
     Task<IReadOnlyList<Document>> GetByGradeAsync(int grade, bool track, CancellationToken cancellationToken);
 
-    Task<IReadOnlyList<string>> GetTopicsAsync(CancellationToken cancellationToken);
+    Task<IReadOnlyList<string>> GetTopicsAsync(CancellationToken cancellationToken, bool admin = false);
 
     Task<IReadOnlyList<DocumentStorageReference>> GetStorageReferencesAsync(CancellationToken cancellationToken) =>
         throw new NotSupportedException("This repository implementation does not support storage audits.");

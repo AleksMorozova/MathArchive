@@ -39,7 +39,7 @@ export function FiltersBar({
     (showGrade && filters.grade) ||
     (showTopic && filters.topic?.trim()) ||
     (showDocumentType && filters.documentType) ||
-    filters.createdFrom || filters.createdTo
+    filters.isActive !== undefined || filters.createdFrom || filters.createdTo
   );
 
   return (

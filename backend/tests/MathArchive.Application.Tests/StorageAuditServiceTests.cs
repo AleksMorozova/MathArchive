@@ -72,7 +72,7 @@ public sealed class StorageAuditServiceTests
         public Task<MathArchive.Application.Common.PagedResult<Document>> SearchAsync(DocumentQueryParameters parameters, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<Document?> GetByIdAsync(Guid id, bool track, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<IReadOnlyList<Document>> GetByGradeAsync(int grade, bool track, CancellationToken cancellationToken) => throw new NotSupportedException();
-        public Task<IReadOnlyList<string>> GetTopicsAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<IReadOnlyList<string>> GetTopicsAsync(CancellationToken cancellationToken, bool admin = false) => throw new NotSupportedException();
         public Task WithStoredFileLockAsync(string storedFileName, Func<Task> operation, CancellationToken ct) => operation();
         public async Task<bool> IsStoredFileReferencedAsync(string storedFileName, CancellationToken ct) =>
             (await GetStorageReferencesAsync(ct)).Any(x => x.StoredFileName == storedFileName);

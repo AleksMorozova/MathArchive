@@ -470,6 +470,46 @@ public sealed class RagExtractionTests(ApiIntegrationFixture fixture) : IAsyncLi
     }
 
     [Fact]
+    public async Task Deactivation_during_indexing_keeps_the_single_worker_result_private_and_reusable()
+    {
+        var pdf = Pdf(true);
+        using var first = new Harness(Context(), pdf);
+        using var second = new Harness(Context(), pdf);
+        var document = await first.AddAsync(".pdf");
+        var reading = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        first.Files.BeforeRead = () =>
+        {
+            reading.TrySetResult();
+            return release.Task.WaitAsync(timeout.Token);
+        };
+
+        var firstJob = first.Indexer.IndexAsync(document.Id, false, timeout.Token);
+        await reading.Task.WaitAsync(timeout.Token);
+        var secondJob = second.Indexer.IndexAsync(document.Id, false, timeout.Token);
+        try
+        {
+            await using var writer = Context();
+            Assert.True(await new DocumentRepository(writer).SetActivationAsync(document.Id, false, DateTimeOffset.UtcNow, timeout.Token));
+        }
+        finally { release.TrySetResult(); }
+        await Task.WhenAll(firstJob, secondJob);
+
+        Assert.Single(first.Embeddings.Inputs);
+        Assert.Empty(second.Embeddings.Inputs);
+        Assert.Equal("Indexed", (await first.StateAsync(document.Id)).Status);
+        var chunkId = (await first.Db.Set<RagChunk>().SingleAsync()).Id;
+        var search = new RagSearchService(second.Db);
+        Assert.Empty(await search.SearchAsync([1, 0], "text-embedding-3-small", new("query"), 1, 0.5, default));
+
+        Assert.True(await new DocumentRepository(second.Db).SetActivationAsync(document.Id, true, DateTimeOffset.UtcNow, default));
+        var result = Assert.Single(await search.SearchAsync([1, 0], "text-embedding-3-small", new("query"), 1, 0.5, default));
+        Assert.Equal(chunkId, result.Id);
+        Assert.Empty(second.Embeddings.Inputs);
+    }
+
+    [Fact]
     public async Task Replacement_during_native_extraction_cannot_publish_old_needs_text()
     {
         using var h = new Harness(Context(), Pdf(false));

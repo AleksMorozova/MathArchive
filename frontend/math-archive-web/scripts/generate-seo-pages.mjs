@@ -1,7 +1,5 @@
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { readFile, writeFile } from 'node:fs/promises';
 import { loadEnv } from 'vite';
-import { fetchDocuments, TransientSeoApiError } from './seo-api.mjs';
 
 const siteUrl = 'https://morozovamath.com';
 const environment = loadEnv('production', process.cwd(), '');
@@ -21,7 +19,6 @@ if (parsedApiBaseUrl.protocol !== 'http:' && parsedApiBaseUrl.protocol !== 'http
   throw new Error('VITE_API_BASE_URL must use HTTP or HTTPS.');
 }
 const outputDirectory = new URL('../dist/', import.meta.url);
-const materialPagesDirectory = new URL('materials/', outputDirectory);
 const template = (await readFile(new URL('index.html', outputDirectory), 'utf8'))
   .replace(/<!-- seo-snapshot:start -->[\s\S]*?<!-- seo-snapshot:end -->/, '')
   .replace(/\s*<meta name="google-site-verification" content="[^"]*" \/>/g, '')
@@ -51,21 +48,6 @@ const author = {
   workplace: 'Ліцей №23 «Соборний» ДМР'
 };
 
-await rm(materialPagesDirectory, { recursive: true, force: true });
-
-let documents = [];
-let generatedDynamicPages = false;
-try {
-  documents = await fetchDocuments({ apiBaseUrl });
-  generatedDynamicPages = true;
-} catch (error) {
-  if (!(error instanceof TransientSeoApiError)) {
-    throw error;
-  }
-
-  console.warn(`${error.message}. Continuing with stable SEO pages and the base sitemap only.`);
-}
-
 await renderPage('index.html', homeMetadata, `
   <h1>Морозова Тетяна Володимирівна</h1>
   <p><strong>Вчитель математики з понад 30-річним досвідом</strong></p>
@@ -80,7 +62,6 @@ await renderPage('index.html', homeMetadata, `
 await renderPage('materials.html', materialsMetadata, `
   <h1>Навчальні матеріали</h1>
   <p>Знайдіть контрольні, самостійні роботи та теоретичні матеріали з математики.</p>
-  ${documents.length === 0 ? '<p>Перелік матеріалів завантажується після відкриття сторінки.</p>' : `<p>Опубліковано матеріалів: ${documents.length}</p><ul>${documents.map(renderDocumentLink).join('')}</ul>`}
 `);
 
 await renderPage('about.html', aboutMetadata, `
@@ -92,38 +73,7 @@ await renderPage('about.html', aboutMetadata, `
   <p>Це зібрання конспектів, формул, самостійних і контрольних робіт, презентацій та карток із завданнями з математики.</p>
 `);
 
-if (generatedDynamicPages) {
-  await mkdir(materialPagesDirectory, { recursive: true });
-  for (const document of documents) {
-    const gradeLabel = document.grade === null ? 'Загальний матеріал' : `${document.grade} клас`;
-    const metadata = {
-      title: createDocumentSeoTitle(document.title, document.topic, gradeLabel.toLowerCase()),
-      description: createDocumentSeoDescription(document, gradeLabel.toLowerCase()),
-      canonicalPath: `/materials/${document.id}`,
-      type: 'article',
-      document
-    };
-
-    await renderPage(join('materials', `${document.id}.html`), metadata, `
-      <nav class="breadcrumbs" aria-label="Breadcrumb"><a href="/">Головна</a> / <a href="/materials">Матеріали</a> / <span aria-current="page">${escapeHtml(document.title)}</span></nav>
-      <article>
-        <h1>${escapeHtml(document.title)}</h1>
-        ${document.description ? `<p>${escapeHtml(document.description)}</p>` : ''}
-        <dl>
-          <dt>Клас</dt><dd>${escapeHtml(gradeLabel)}</dd>
-          <dt>Тема</dt><dd>${escapeHtml(document.topic)}</dd>
-        </dl>
-      </article>
-    `);
-  }
-}
-
-await writeFile(new URL('sitemap.xml', outputDirectory), createSitemap(documents), 'utf8');
-if (generatedDynamicPages) {
-  console.log(`Generated SEO snapshots for 3 public pages and ${documents.length} material pages.`);
-} else {
-  console.warn('Generated 3 stable SEO pages. Material pages and material sitemap entries were not included in this build.');
-}
+console.log('Generated SEO snapshots for 3 public pages.');
 
 async function renderPage(fileName, metadata, content) {
   const canonicalUrl = new URL(metadata.canonicalPath, siteUrl).toString();
@@ -156,52 +106,8 @@ function createStructuredData(metadata, canonicalUrl) {
     jobTitle: author.jobTitle,
     worksFor: { '@type': 'EducationalOrganization', name: author.workplace }
   };
-  const page = metadata.document
-    ? {
-        '@type': 'LearningResource',
-        '@id': `${canonicalUrl}#material`,
-        name: metadata.document.title,
-        description: metadata.description,
-        url: canonicalUrl,
-        inLanguage: 'uk',
-        about: metadata.document.topic,
-        educationalLevel: metadata.document.grade === null ? 'Загальний матеріал' : `${metadata.document.grade} клас`,
-        dateCreated: metadata.document.createdAt,
-        dateModified: metadata.document.updatedAt,
-        author: person,
-        creator: person
-      }
-    : { '@type': 'WebPage', '@id': canonicalUrl, name: metadata.title, description: metadata.description, url: canonicalUrl };
-  const graph = [person, page];
-
-  if (metadata.document) {
-    graph.push({
-      '@type': 'BreadcrumbList',
-      itemListElement: [
-        { '@type': 'ListItem', position: 1, name: 'Головна', item: siteUrl },
-        { '@type': 'ListItem', position: 2, name: 'Матеріали', item: `${siteUrl}/materials` },
-        { '@type': 'ListItem', position: 3, name: metadata.document.title, item: canonicalUrl }
-      ]
-    });
-  }
-
+  const graph = [person, { '@type': 'WebPage', '@id': canonicalUrl, name: metadata.title, description: metadata.description, url: canonicalUrl }];
   return { '@context': 'https://schema.org', '@graph': graph };
-}
-
-function createDocumentSeoTitle(title, topic, gradeLabel) {
-  let result = `${title} | ${gradeLabel} — математика`;
-  if (result.length < 30 && topic.trim() && topic.trim() !== title.trim()) {
-    result = `${title}: ${topic.trim()} | ${gradeLabel}`;
-  }
-  if (result.length > 60) {
-    result = `${title} | ${gradeLabel}`;
-  }
-  return result.length > 60 ? title : result;
-}
-
-function createDocumentSeoDescription(document, gradeLabel) {
-  const summary = document.description?.trim() || 'Навчальний матеріал з математики.';
-  return `${document.title}: ${summary.replace(/[.!?]+$/, '')}. Тема: «${document.topic}», ${gradeLabel}.`;
 }
 
 function escapeJsonForHtml(value) {
@@ -216,25 +122,6 @@ function renderShell(content) {
   </div>`;
 }
 
-function renderDocumentLink(document) {
-  const gradeLabel = document.grade === null ? 'загальний матеріал' : `${document.grade} клас`;
-  return `<li><a href="/materials/${encodeURIComponent(document.id)}">${escapeHtml(document.title)}</a> — ${escapeHtml(gradeLabel)}, ${escapeHtml(document.topic)}</li>`;
-}
-
-function createSitemap(items) {
-  const urls = [
-    { path: '/' },
-    { path: '/materials' },
-    { path: '/about' },
-    ...items.map((document) => ({ path: `/materials/${document.id}`, lastModified: document.updatedAt }))
-  ];
-
-  return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.map(({ path, lastModified }) => {
-    const lastmod = lastModified ? `<lastmod>${new Date(lastModified).toISOString().slice(0, 10)}</lastmod>` : '';
-    return `  <url><loc>${escapeXml(new URL(path, siteUrl).toString())}</loc>${lastmod}</url>`;
-  }).join('\n')}\n</urlset>\n`;
-}
-
 function escapeHtml(value) {
   return String(value)
     .replaceAll('&', '&amp;')
@@ -246,8 +133,4 @@ function escapeHtml(value) {
 
 function escapeAttribute(value) {
   return escapeHtml(value).replaceAll('\n', ' ');
-}
-
-function escapeXml(value) {
-  return escapeHtml(value);
 }

@@ -18,6 +18,7 @@ export function assistantErrorMessage(error: unknown): string {
       TimedOut: 'Помічник не встиг відповісти. Спробуй ще раз трохи пізніше.',
       RequestBudget: 'Не вдалося завершити цей запит. Спробуй запитати про одну задачу або тему.',
       IncompleteResponse: 'Відповідь не вдалося завершити. Спробуй уточнити тему.',
+      SourcesUnavailable: 'Навчальний матеріал став недоступним. Спробуй поставити запитання ще раз.',
       VerificationFailed: 'Не вдалося надійно перевірити відповідь. Уточни запитання або переглянь матеріали.',
     };
     const category = error.problem?.title;

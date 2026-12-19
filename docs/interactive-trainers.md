@@ -114,7 +114,7 @@ No administrator authorization bypass or application-origin DOM injection was fo
 
 `20261021154902_AddTrainerPublication` adds `trainer_published`, default `true`, preserving existing publications. Administrators can save drafts by clearing **Опубліковано**. Only administrator-authenticated requests can include drafts in the material list/detail. Anonymous and student requests cannot read their metadata, launch URLs, content, previews, or downloads, and assistant search excludes their chunks. A query parameter cannot grant access. No new student authentication requirement is introduced.
 
-Drafts have no public preview capability; publish an approved trainer to exercise its isolated runtime. No raw filesystem route exists. All executable responses have `Cache-Control: no-store`; replacing and deleting invalidate subsequent server access. Already loaded HTML cannot be remotely erased from a student's browser. Publishing defaults to true when omitted by existing administrator API clients; the updated form always sends the checkbox state.
+Public trainer launch requires both activation and trainer publication. The protected admin detail page provides a sandboxed static preview for drafts and hidden trainers. The isolated public runtime requires a published, active trainer. The API checks visibility again when the browser opens the trainer URL and sends `Cache-Control: no-store`. HTML already loaded in a browser stays there until the page is closed or refreshed. Publishing defaults to true when existing administrator API clients omit the field. The admin form always sends the checkbox state.
 
 ### Exact execution policy
 
