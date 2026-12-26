@@ -10,7 +10,7 @@ public sealed record OpenAiGeneratedImage(
     int? OutputTokens,
     int? TotalTokens,
     int? HttpStatusCode,
-    string? RequestId);
+    string? RequestId, string? ReturnedModel = null, OpenAiTokenDetails? Details = null);
 
 public interface IOpenAiImagePosterClient
 {

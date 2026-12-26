@@ -148,7 +148,7 @@ public sealed class AssistantTests
             var options = Options.Create(new OpenAiOptions { Model = "test", Pricing = new() {
                 ["test"] = new() { InputPerMillionTokensUsd = 0.1m, OutputPerMillionTokensUsd = 0.5m },
                 ["text-embedding-3-small"] = new() { InputPerMillionTokensUsd = 0.02m, OutputPerMillionTokensUsd = 0 } } });
-            var paid = new PaidAiService(Store, Provider, Provider, new OpenAiUsageCostCalculator(options), options);
+            var paid = new PaidAiService(Store, Provider, Provider, options, Store.Accounting(options));
             Orchestrator = new(Store, new AssistantAdmission(), new(Search, paid), new(paid), new(paid), new(paid), paid, NullLogger<AssistantOrchestrator>.Instance);
         }
     }
@@ -207,7 +207,7 @@ public sealed class AssistantTests
             return Task.FromResult<IReadOnlyList<RetrievedChunk>>([new(Guid.NewGuid(), Content, 1, source), new(Guid.NewGuid(), Content, 1, source)]);
         }
     }
-    public sealed class FakeStore : IAssistantStore
+    public sealed class FakeStore : IAssistantStore, IAiAttemptRepository
     {
         public AssistantOptions Settings = new() { Enabled = true };
         public bool AllowSpend = true;
@@ -215,9 +215,33 @@ public sealed class AssistantTests
         public AssistantRequest? Last;
         public Task<AssistantOptions> GetSettingsAsync(CancellationToken ct) => Task.FromResult(Settings);
         public Task SaveSettingsAsync(AssistantOptions settings, CancellationToken ct) { Settings = settings; return Task.CompletedTask; }
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, MathArchive.Domain.AiUsage.AiUsageRecord> attempts = new();
+        public AiAttemptAccounting Accounting(IOptions<OpenAiOptions> options) =>
+            new(this, new OpenAiUsageCostCalculator(options), new MathArchive.Application.Common.SystemClock(),
+                Microsoft.Extensions.Logging.Abstractions.NullLogger<AiAttemptAccounting>.Instance);
+
+        public async Task<bool> PrepareAsync(MathArchive.Domain.AiUsage.AiUsageRecord row, decimal? limit, CancellationToken ct)
+        {
+            if (!await ReserveAsync(row.ReservationDay!.Value, row.ReservationUsd!.Value, limit!.Value, ct)) return false;
+            return attempts.TryAdd(row.Id, row);
+        }
+
+        public Task<bool> MarkDispatchedAsync(Guid id, DateTimeOffset at, CancellationToken ct) =>
+            Task.FromResult(attempts.ContainsKey(id));
+
+        public Task<bool> PersistCompletionAsync(Guid id, AiAttemptCompletion completion) => FinalizeAsync(id, completion, default);
+
+        public async Task<bool> FinalizeAsync(Guid id, AiAttemptCompletion completion, CancellationToken ct)
+        {
+            if (!attempts.TryRemove(id, out var row)) return false;
+            if (completion.CalculatedCost is decimal cost)
+                await SettleAsync(row.ReservationDay!.Value, row.ReservationUsd!.Value, cost, ct);
+            return true;
+        }
         public Task<bool> ReserveAsync(DateOnly day, decimal amount, decimal limit, CancellationToken ct) { lock (this) { if (!AllowSpend || Spent + amount > limit) return Task.FromResult(false); Spent += amount; return Task.FromResult(true); } }
         public Task SettleAsync(DateOnly day, decimal reserved, decimal actual, CancellationToken ct) { lock (this) Spent += actual - reserved; return Task.CompletedTask; }
         public Task<decimal> DailySpendAsync(DateOnly day, CancellationToken ct) => Task.FromResult(Spent);
+        public Task RecordDeliveryAsync(Guid id, string outcome, CancellationToken ct) => Task.CompletedTask;
         public Task SaveRequestAsync(AssistantRequest request, CancellationToken ct) { Last = request; return Task.CompletedTask; }
         public Task<IReadOnlyList<AssistantRequest>> RequestsAsync(DateTimeOffset from, DateTimeOffset to, int page, CancellationToken ct) => throw new NotSupportedException();
         public Task<AssistantRequest?> RequestAsync(Guid id, CancellationToken ct) => throw new NotSupportedException();

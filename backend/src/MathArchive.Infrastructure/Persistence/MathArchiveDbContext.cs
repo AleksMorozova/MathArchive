@@ -16,6 +16,7 @@ public sealed class MathArchiveDbContext(DbContextOptions<MathArchiveDbContext> 
         MathArchive.Infrastructure.Assistant.AssistantModel.Configure(modelBuilder);
         modelBuilder.ApplyConfiguration(new AnalyticsEventConfiguration());
         modelBuilder.ApplyConfiguration(new AiUsageRecordConfiguration());
+        AiReconciliationModel.Configure(modelBuilder);
         var nora = modelBuilder.Entity<MathArchive.Domain.Nora.NoraSettings>();
         nora.ToTable("nora_settings");
         nora.Property(x => x.Id).ValueGeneratedNever();

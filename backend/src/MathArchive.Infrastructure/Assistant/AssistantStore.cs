@@ -18,8 +18,12 @@ public sealed class AssistantStore(IServiceScopeFactory scopes, IOptions<Assista
     {
         using var scope = scopes.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<MathArchiveDbContext>();
+        return await ReadSettingsAsync(db, defaults.Value, ct);
+    }
+    internal static async Task<AssistantOptions> ReadSettingsAsync(MathArchiveDbContext db, AssistantOptions defaults, CancellationToken ct)
+    {
         var row = await db.Set<AssistantSetting>().AsNoTracking().SingleOrDefaultAsync(x => x.Id == 1, ct);
-        return row is null ? defaults.Value : JsonSerializer.Deserialize<AssistantOptions>(row.Json, Json)!;
+        return row is null ? defaults : JsonSerializer.Deserialize<AssistantOptions>(row.Json, Json)!;
     }
     public async Task SaveSettingsAsync(AssistantOptions settings, CancellationToken ct)
     {
@@ -31,18 +35,10 @@ public sealed class AssistantStore(IServiceScopeFactory scopes, IOptions<Assista
         row.Json = JsonSerializer.Serialize(settings);
         await db.SaveChangesAsync(ct);
     }
-    public async Task<bool> ReserveAsync(DateOnly day, decimal amount, decimal limit, CancellationToken ct)
+    internal static async Task<bool> ReserveAsync(MathArchiveDbContext db, DateOnly day, decimal amount, decimal limit, CancellationToken ct)
     {
-        using var scope = scopes.CreateScope();
-        var db = scope.ServiceProvider.GetRequiredService<MathArchiveDbContext>();
         await db.Database.ExecuteSqlInterpolatedAsync($"INSERT INTO ai_daily_spend (\"Day\", \"CommittedUsd\") VALUES ({day}, 0) ON CONFLICT DO NOTHING", ct);
         return await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE ai_daily_spend SET \"CommittedUsd\" = \"CommittedUsd\" + {amount} WHERE \"Day\" = {day} AND \"CommittedUsd\" + {amount} <= {limit}", ct) == 1;
-    }
-    public async Task SettleAsync(DateOnly day, decimal reserved, decimal actual, CancellationToken ct)
-    {
-        using var scope = scopes.CreateScope();
-        var db = scope.ServiceProvider.GetRequiredService<MathArchiveDbContext>();
-        await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE ai_daily_spend SET \"CommittedUsd\" = GREATEST(0, \"CommittedUsd\" - {reserved} + {actual}) WHERE \"Day\" = {day}", ct);
     }
     public async Task<decimal> DailySpendAsync(DateOnly day, CancellationToken ct)
     {
@@ -55,18 +51,35 @@ public sealed class AssistantStore(IServiceScopeFactory scopes, IOptions<Assista
         using var scope = scopes.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<MathArchiveDbContext>();
         var row = await db.Set<AssistantRequest>().SingleOrDefaultAsync(x => x.Id == request.Id, ct);
-        var recordUsage = request.Status != "Started" && (row is null || row.Status == "Started");
+        if (request.Status != "Started")
+        {
+            var correlation = request.Id.ToString();
+            var amounts = await db.AiUsageRecords.Where(x => x.RequestId == correlation && x.Provider != null)
+                .GroupBy(x => 1).Select(g => new
+                {
+                    Cost = g.Sum(x => x.EstimatedCostUsd) ?? 0,
+                    Input = g.Sum(x => x.InputTokens) ?? 0,
+                    Output = g.Sum(x => x.OutputTokens) ?? 0
+                }).SingleOrDefaultAsync(ct);
+            if (amounts is not null)
+            {
+                request.CostUsd = amounts.Cost;
+                request.InputTokens = amounts.Input;
+                request.OutputTokens = amounts.Output;
+            }
+        }
         if (row is null) db.Add(request);
         else db.Entry(row).CurrentValues.SetValues(request);
-        if (recordUsage)
-            foreach (var execution in JsonSerializer.Deserialize<AgentExecution[]>(request.ExecutionsJson) ?? [])
-                if (!string.IsNullOrEmpty(execution.Model))
-                    db.AiUsageRecords.Add(new AiUsageRecord(execution.StartedAt, execution.AgentName, execution.Model,
-                        execution.Success ? AiRequestStatus.Succeeded : AiRequestStatus.Failed, execution.DurationMs,
-                        execution.InputTokens, execution.OutputTokens, execution.InputTokens + execution.OutputTokens,
-                        null, request.Id.ToString(), execution.ErrorCategory, execution.CostUsd, null));
         await db.SaveChangesAsync(ct);
     }
+    public async Task RecordDeliveryAsync(Guid id, string outcome, CancellationToken ct)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<MathArchiveDbContext>();
+        await db.Set<AssistantRequest>().Where(x => x.Id == id && x.DeliveryOutcome == "ResponsePending")
+            .ExecuteUpdateAsync(set => set.SetProperty(x => x.DeliveryOutcome, outcome), ct);
+    }
+
     public async Task<IReadOnlyList<AssistantRequest>> RequestsAsync(DateTimeOffset from, DateTimeOffset to, int page, CancellationToken ct)
     {
         using var scope = scopes.CreateScope();
@@ -134,6 +147,7 @@ public sealed class RagSearchService(MathArchiveDbContext db) : IRagSearchServic
     public async Task<IReadOnlyList<RetrievedChunk>> SearchAsync(float[] vector, string model, AssistantQuery query,
         int topK, double minimumRelevance, CancellationToken ct)
     {
+        using var timing = AiTelemetry.Measure("retrieval");
         var grade = query.Grade;
         var topic = query.Topic;
         var material = query.MaterialId;

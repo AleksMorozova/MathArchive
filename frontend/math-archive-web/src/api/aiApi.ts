@@ -1,3 +1,5 @@
+import type { OperationalAnalysis } from '../types/aiObservation';
+import type { BudgetAttempts, BudgetOverview, BudgetResolution } from '../types/aiBudget';
 import type { AiUsageFilters, AiUsageHistory, AiUsageSummary, GeneratedPosterResult, MaterialAnalysisResult } from '../types/ai';
 import { httpClient } from './httpClient';
 
@@ -79,4 +81,22 @@ export async function getRagText(id: string, signal?: AbortSignal) {
 }
 export async function extractRagVision(id?: string) {
   await httpClient.post(id ? `/api/admin/assistant/rag/materials/${id}/vision` : '/api/admin/assistant/rag/vision', undefined, { timeout: 600000 });
+}
+
+export async function getAiBudgets(day?: string, signal?: AbortSignal) {
+  return (await httpClient.get<BudgetOverview>('/api/admin/assistant/budgets', { params: { day }, signal })).data;
+}
+export async function getAiBudgetAttempts(page: number, resolved: boolean, signal?: AbortSignal) {
+  return (await httpClient.get<BudgetAttempts>('/api/admin/assistant/budgets/commitments', { params: { page, resolved }, signal })).data;
+}
+export async function resolveAiBudgetAttempt(id: string, input: BudgetResolution) {
+  await httpClient.post(`/api/admin/assistant/budgets/commitments/${id}/resolve`, input);
+}
+
+export async function getAiObservation(filters: Omit<AiUsageFilters, 'page' | 'pageSize'>, signal?: AbortSignal) {
+  return (await httpClient.get<OperationalAnalysis>('/api/admin/ai-usage/observability', { params: filters, signal })).data;
+}
+
+export async function acceptLateAiEvidence(id: string, reason: string, evidence: string) {
+  await httpClient.post(`/api/admin/assistant/budgets/commitments/${id}/accept-late-evidence`, { reason, evidence });
 }

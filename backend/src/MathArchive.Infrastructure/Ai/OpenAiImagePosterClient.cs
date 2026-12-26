@@ -52,28 +52,27 @@ public sealed class OpenAiImagePosterClient(
                 throw new MaterialAnalysisException("OpenAI could not transform the image.", "OpenAiHttpError", 502,
                     (int)response.StatusCode, requestId);
 
-            await using var responseStream = await response.Content.ReadAsStreamAsync(cancellationToken);
-            using var document = await JsonDocument.ParseAsync(responseStream, cancellationToken: cancellationToken);
+            using var document = await OpenAiObservedUsage.ReadDocumentAsync(response,
+                (ex, observed) => new MaterialAnalysisException("OpenAI returned invalid JSON.", "InvalidResponse", inner: ex)
+                    { Usage = observed }, cancellationToken);
             var root = document.RootElement;
-            var encodedImage = root.TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.Array &&
-                data.GetArrayLength() > 0 && data[0].TryGetProperty("b64_json", out var encoded)
+            var usage = OpenAiObservedUsage.Read(root, response, OpenAiOperation.ImageEdits);
+            var encodedImage = root.ValueKind == JsonValueKind.Object && root.TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.Array &&
+                data.GetArrayLength() > 0 && data[0].ValueKind == JsonValueKind.Object && data[0].TryGetProperty("b64_json", out var encoded) && encoded.ValueKind == JsonValueKind.String
                     ? encoded.GetString()
                     : null;
             if (string.IsNullOrWhiteSpace(encodedImage))
-                throw new MaterialAnalysisException("OpenAI returned an empty image.", "EmptyResponse");
+                throw new MaterialAnalysisException("OpenAI returned an empty image.", "EmptyResponse") { Usage = usage };
 
             byte[] content;
             try { content = Convert.FromBase64String(encodedImage); }
             catch (FormatException exception)
-            { throw new MaterialAnalysisException("OpenAI returned an invalid image.", "InvalidImageOutput", inner: exception); }
+            { throw new MaterialAnalysisException("OpenAI returned an invalid image.", "InvalidImageOutput", inner: exception) { Usage = usage }; }
             if (content.Length < 8 || !content.AsSpan(0, 8).SequenceEqual(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 }))
-                throw new MaterialAnalysisException("OpenAI returned an invalid PNG image.", "InvalidImageOutput");
+                throw new MaterialAnalysisException("OpenAI returned an invalid PNG image.", "InvalidImageOutput") { Usage = usage };
 
-            var usage = root.TryGetProperty("usage", out var usageElement) ? usageElement : default;
-            int? ReadUsage(string name) => usage.ValueKind == JsonValueKind.Object &&
-                usage.TryGetProperty(name, out var value) && value.TryGetInt32(out var count) ? count : null;
-            return new OpenAiGeneratedImage(content, ReadUsage("input_tokens"), ReadUsage("output_tokens"),
-                ReadUsage("total_tokens"), (int)response.StatusCode, requestId);
+            return new OpenAiGeneratedImage(content, usage.Input, usage.Output,
+                usage.Total, usage.HttpStatus, requestId, usage.ReturnedModel, usage.Details);
         }
     }
 

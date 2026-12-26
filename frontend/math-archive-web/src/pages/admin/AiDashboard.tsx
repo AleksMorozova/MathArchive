@@ -61,8 +61,8 @@ export function Metrics({ items, primary = false }: { items: ReadonlyArray<reado
   </Box>;
 }
 
-export function DateControls({ from, to, onDate, onPreset, children, inline = false }:  {
-  from: string; to: string; onDate: (field: 'from' | 'to', value: string) => void; onPreset: (days: number) => void; children?: ReactNode; inline?: boolean;
+export function DateControls({ from, to, onDate, onPreset, children, inline = false, utc = false }:  {
+  from: string; to: string; onDate: (field: 'from' | 'to', value: string) => void; onPreset: (days: number) => void; children?: ReactNode; inline?: boolean; utc?: boolean;
 }) {
   return <Box sx={{ display: 'grid', gap: 1, gridTemplateColumns: inline ? { xs: 'minmax(0,1fr)', lg: 'auto minmax(0,340px)' } : 'minmax(0,1fr)', alignItems: 'center' }}>
     <Stack direction="row" gap={0.5} flexWrap="wrap" alignItems="center">
@@ -74,7 +74,9 @@ export function DateControls({ from, to, onDate, onPreset, children, inline = fa
       <TextField size="small" type="date" label="Від" value={from} InputLabelProps={{ shrink: true }} onChange={e => onDate('from', e.target.value)} />
       <TextField size="small" type="date" label="До" value={to} InputLabelProps={{ shrink: true }} onChange={e => onDate('to', e.target.value)} />
     </Box>
-    <Typography variant="caption" color="text.secondary" sx={{ gridColumn: '1 / -1' }}>Дати фільтра · часовий пояс браузера</Typography>
+    <Typography variant="caption" color="text.secondary" sx={{ gridColumn: '1 / -1' }}>
+      {utc ? 'Календарні дні UTC · кінцевий день включено' : 'Дати фільтра · часовий пояс браузера'}
+    </Typography>
   </Box>;
 }
 

@@ -157,6 +157,9 @@ function getMessageForStatus(status: number | undefined, problem: ApiProblemDeta
   if (problem?.title === 'Тестування' && problem.detail && [400, 401, 404, 409, 429].includes(status ?? 0)) {
     return problem.detail.slice(0, 512);
   }
+  if (problem?.title === 'AiReconciliation' && problem.detail && [400, 404, 409, 413, 415].includes(status ?? 0)) {
+    return problem.detail.slice(0, 512);
+  }
   const assistantCategories = ['Disabled', 'AgentDisabled', 'DailyBudget', 'RequestBudget', 'RateLimited', 'PricingUnavailable', 'NotConfigured', 'ProviderLimit', 'ProviderFailure', 'IncompleteResponse', 'InvalidResponse', 'EmptyResponse', 'MalformedVerification', 'VerificationFailed', 'Unavailable', 'TimedOut', 'ReindexRunning', 'VisionModelUnsupported', 'Validation'];
   if (problem?.title && assistantCategories.includes(problem.title) && problem.detail && [400, 409, 429, 503].includes(status ?? 0)) {
     return problem.detail.slice(0, 512);

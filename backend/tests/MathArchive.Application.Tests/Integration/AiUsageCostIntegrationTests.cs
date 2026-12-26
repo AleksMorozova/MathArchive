@@ -4,6 +4,9 @@ using MathArchive.Application.Ai;
 using MathArchive.Domain.AiUsage;
 using MathArchive.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace MathArchive.Application.Tests.Integration;
 
@@ -62,7 +65,10 @@ public sealed class AiUsageCostIntegrationTests(ApiIntegrationFixture fixture) :
 
         await using (var db = Context())
         {
-            var data = await new AiUsageRepository(db).GetBreakdownAsync(new AiUsageQuery(null, null, null, null, null), default);
+            using var services = new ServiceCollection().BuildServiceProvider();
+            var data = await new AiUsageRepository(db, services.GetRequiredService<IServiceScopeFactory>(),
+                Microsoft.Extensions.Logging.Abstractions.NullLogger<AiUsageRepository>.Instance,
+                new MathArchive.Application.Common.SystemClock()).GetBreakdownAsync(new AiUsageQuery(null, null, null, null, null), default);
             Assert.Equal(3, data.DaysUtc.Count);
         }
 
@@ -98,6 +104,65 @@ public sealed class AiUsageCostIntegrationTests(ApiIntegrationFixture fixture) :
         using var anonymous = fixture.CreateClient();
         Assert.Equal(System.Net.HttpStatusCode.Unauthorized,
             (await anonymous.GetAsync("/api/admin/ai-usage/summary")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Additive_migration_preserves_existing_cost_and_leaves_provenance_unknown()
+    {
+        await using var db = Context();
+        var migrator = db.GetService<IMigrator>();
+        var id = Guid.NewGuid();
+        try
+        {
+            await migrator.MigrateAsync("20261219120000_AddDocumentActivation");
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO ai_usage_records (id, started_at, operation, model, status, duration_ms,
+                    input_tokens, output_tokens, estimated_cost_usd, request_id)
+                VALUES ({id}, now(), 'TutorAgent', 'gpt-4o-mini', 'Succeeded', 10, 30, 20, 0.00001650, 'legacy-request')
+                """);
+        }
+        finally
+        {
+            await migrator.MigrateAsync();
+        }
+
+        var row = await db.AiUsageRecords.SingleAsync(x => x.Id == id);
+        Assert.Equal(0.00001650m, row.EstimatedCostUsd);
+        Assert.Equal("legacy-request", row.RequestId);
+        Assert.Null(row.Provider);
+        Assert.Null(row.InputRateUsd);
+        Assert.Null(row.AttemptNumber);
+        Assert.False(db.Database.HasPendingModelChanges());
+    }
+
+    [Fact]
+    public async Task Tariff_migration_keeps_phase_one_attempt_id_reservation_and_amount_without_inventing_dimensions()
+    {
+        await using var db = Context();
+        var migrator = db.GetService<IMigrator>();
+        var id = Guid.NewGuid();
+        try
+        {
+            await migrator.MigrateAsync("20261225120000_AddAiAttemptAccounting");
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO ai_usage_records (id, started_at, operation, model, status, duration_ms, input_tokens,
+                    output_tokens, estimated_cost_usd, request_id, "Provider", "ReservationUsd", "CompletedAt")
+                VALUES ({id}, now(), 'TutorAgent', 'gpt-4o-mini', 'Succeeded', 10, 100, 50, 0.000045, 'phase-one',
+                    'OpenAI', 0.001, now())
+                """);
+        }
+        finally
+        {
+            await migrator.MigrateAsync();
+        }
+
+        var row = await db.AiUsageRecords.SingleAsync(x => x.Id == id);
+        Assert.Equal(0.000045m, row.EstimatedCostUsd);
+        Assert.Equal(0.001m, row.ReservationUsd);
+        Assert.Equal("phase-one", row.RequestId);
+        Assert.Equal(AiRequestStatus.Succeeded, row.Status);
+        Assert.Null(row.PricingQuoteJson);
+        Assert.Null(row.PricingResultJson);
     }
 
     private MathArchiveDbContext Context() => new(new DbContextOptionsBuilder<MathArchiveDbContext>()

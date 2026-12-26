@@ -1,5 +1,7 @@
 using MathArchive.Application;
 using MathArchive.Application.Assistant;
+using MathArchive.Application.Ai;
+using MathArchive.Domain.AiUsage;
 using MathArchive.Domain.Assistant;
 using MathArchive.Domain.Documents;
 using MathArchive.Infrastructure;
@@ -35,6 +37,7 @@ public sealed class AssistantIntegrationTests(ApiIntegrationFixture fixture) : I
         }).Build();
         var services = new ServiceCollection().AddLogging().AddApplication().AddInfrastructure(config);
         var fake = new AssistantTests.FakeProvider();
+        services.AddSingleton(fake);
         services.AddSingleton<IAssistantProvider>(fake); services.AddSingleton<IEmbeddingService>(fake);
         return services.BuildServiceProvider();
     }
@@ -104,12 +107,208 @@ public sealed class AssistantIntegrationTests(ApiIntegrationFixture fixture) : I
     {
         using var services = Services(); var store = services.GetRequiredService<IAssistantStore>();
         var day = DateOnly.FromDateTime(DateTime.UtcNow);
-        var reservations = await Task.WhenAll(Enumerable.Range(0, 30).Select(_ => store.ReserveAsync(day, 0.04m, 1m, default)));
+        var attempts = services.GetRequiredService<IAiAttemptRepository>();
+        var reservations = await Task.WhenAll(Enumerable.Range(0, 30).Select(_ => attempts.PrepareAsync(
+            CreateAttempt(0.04m), 1m, default)));
         Assert.Equal(25, reservations.Count(x => x)); Assert.Equal(1m, await store.DailySpendAsync(day, default));
-        using var second = Services(); Assert.False(await second.GetRequiredService<IAssistantStore>().ReserveAsync(day, 0.01m, 1m, default));
-        await store.SettleAsync(day, 0.04m, 0.01m, default);
-        Assert.Equal(0.97m, await store.DailySpendAsync(day, default));
+        using var second = Services();
+        Assert.False(await second.GetRequiredService<IAiAttemptRepository>().PrepareAsync(CreateAttempt(0.01m), 1m, default));
+        await using var db = Context();
+        Assert.Equal(25, await db.AiUsageRecords.CountAsync(x => x.Status == AiRequestStatus.Prepared));
     }
+    private static AiUsageRecord CreateAttempt(decimal reservation, DateTimeOffset? started = null, string? request = null)
+    {
+        var attempt = new AiUsageRecord(started ?? DateTimeOffset.UtcNow, "TutorAgent", "test", AiRequestStatus.Prepared,
+            0, null, null, null, null, request, null, null, null);
+        attempt.PrepareOpenAi(null, 1, reservation, 0.10m, 0.50m);
+        return attempt;
+    }
+
+    [Fact]
+    public async Task Database_budget_rejection_does_not_dispatch_or_leave_an_attempt()
+    {
+        using var services = Services();
+        var store = services.GetRequiredService<IAssistantStore>();
+        await store.SaveSettingsAsync(new AssistantOptions
+        {
+            Enabled = true,
+            RagEnabled = false,
+            GeneralKnowledgeFallback = true,
+            DailyBudgetUsd = 0
+        }, default);
+        var failure = await Assert.ThrowsAsync<AssistantException>(() => services.GetRequiredService<AssistantOrchestrator>()
+            .QueryAsync(new("Поясни похідні"), "actor", default));
+        Assert.Equal("DailyBudget", failure.Category);
+        Assert.Equal(0, services.GetRequiredService<AssistantTests.FakeProvider>().Calls);
+        await using var db = Context();
+        Assert.False(await db.AiUsageRecords.AnyAsync());
+        Assert.Equal(0, await store.DailySpendAsync(DateOnly.FromDateTime(DateTime.UtcNow), default));
+    }
+
+    [Fact]
+    public async Task Duplicate_attempt_insert_rolls_back_reservation_and_concurrent_settlement_applies_once()
+    {
+        using var services = Services();
+        var attempts = services.GetRequiredService<IAiAttemptRepository>();
+        var store = services.GetRequiredService<IAssistantStore>();
+        var parent = new AssistantRequest { Query = "Synthetic question", ActorHash = "test" };
+        await store.SaveRequestAsync(parent, default);
+        var attempt = CreateAttempt(0.04m, request: parent.Id.ToString());
+        var day = attempt.ReservationDay!.Value;
+        Assert.True(await attempts.PrepareAsync(attempt, 1m, default));
+        await Assert.ThrowsAsync<DbUpdateException>(() => attempts.PrepareAsync(attempt, 1m, default));
+        Assert.Equal(0.04m, await store.DailySpendAsync(day, default));
+
+        var completed = new AiAttemptCompletion(AiRequestStatus.Failed, DateTimeOffset.UtcNow, 15,
+            new(100, 20, 120, "provider-id", "test-snapshot", 200), 0.00002m, "InvalidResponse");
+        Assert.False(await attempts.FinalizeAsync(attempt.Id, completed, default));
+        Assert.True(await attempts.MarkDispatchedAsync(attempt.Id, DateTimeOffset.UtcNow, default));
+        Assert.False(await attempts.MarkDispatchedAsync(attempt.Id, DateTimeOffset.UtcNow, default));
+
+        Assert.Throws<InvalidOperationException>(() => attempt.PrepareOpenAi(null, 2, 0.04m, null, null));
+        await Assert.ThrowsAsync<ArgumentException>(() => attempts.FinalizeAsync(attempt.Id,
+            completed with { Status = AiRequestStatus.Prepared }, default));
+        await Assert.ThrowsAsync<Npgsql.PostgresException>(() =>
+            attempts.FinalizeAsync(attempt.Id, completed with { CalculatedCost = 10_000_000_000m }, default));
+        Assert.Equal(0.04m, await store.DailySpendAsync(day, default));
+
+        using var restarted = Services();
+        var second = restarted.GetRequiredService<IAiAttemptRepository>();
+        var results = await Task.WhenAll(
+            attempts.FinalizeAsync(attempt.Id, completed, default),
+            second.FinalizeAsync(attempt.Id, completed, default));
+        Assert.Single(results, updated => updated);
+        Assert.False(await second.FinalizeAsync(attempt.Id, completed with { CalculatedCost = 0 }, default));
+        Assert.Equal(0.00002m, await store.DailySpendAsync(day, default));
+
+        await using var db = Context();
+        var history = await db.AiUsageRecords.SingleAsync(x => x.Id == attempt.Id);
+        Assert.Equal(0.00002m, history.EstimatedCostUsd);
+        Assert.Equal(0.10m, history.InputRateUsd);
+        Assert.Equal("test-snapshot", history.ReturnedModel);
+        Assert.Equal(AiRequestStatus.Failed, history.Status);
+        parent.Status = "Succeeded";
+        parent.Query = null!;
+        await Assert.ThrowsAsync<DbUpdateException>(() => store.SaveRequestAsync(parent, default));
+        Assert.Equal("Started", (await store.RequestAsync(parent.Id, default))!.Status);
+        Assert.Equal(0.00002m, (await db.AiUsageRecords.AsNoTracking().SingleAsync(x => x.Id == attempt.Id)).EstimatedCostUsd);
+    }
+
+    [Fact]
+    public async Task Versioned_settlement_persists_requested_and_returned_tariffs_and_replays_safely()
+    {
+        using var services = Services();
+        var repo = services.GetRequiredService<IAiAttemptRepository>();
+        var clock = new PricingClock(DateTimeOffset.UtcNow);
+        var requested = new OpenAiTariff
+        {
+            Model = "gpt-4o-mini", Operation = OpenAiOperation.Responses, Version = "standard-v1",
+            EffectiveFrom = clock.UtcNow.AddDays(-1), EffectiveTo = clock.UtcNow.AddDays(1), Input = 0.15m,
+            CachedInput = 0.075m, Output = 0.60m
+        };
+        var returned = requested with { Model = "gpt-4.1-mini", Version = "returned-v1", Output = 1.60m };
+        var later = returned with { Version = "returned-v2", EffectiveFrom = requested.EffectiveTo, EffectiveTo = null, Output = 2m };
+        var calculator = new OpenAiUsageCostCalculator(Microsoft.Extensions.Options.Options.Create(new OpenAiOptions
+        {
+            Tariffs = [requested, returned, later]
+        }));
+        var accounting = new AiAttemptAccounting(repo, calculator, clock,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<AiAttemptAccounting>.Instance);
+        var quote = accounting.Quote("TutorAgent", requested.Model, 100, 100);
+        var row = (await accounting.StartAsync("TutorAgent", requested.Model, Guid.NewGuid().ToString(),
+            null, null, 1, quote, 1m, default))!;
+        clock.UtcNow = requested.EffectiveTo!.Value.AddSeconds(1);
+        var usage = new ObservedAiUsage(100, 100, 200, ReturnedModel: returned.Model, Details: new(CachedInput: 0));
+        var cost = await accounting.FinishAsync(row, AiRequestStatus.Succeeded, usage, null);
+        Assert.Equal(0.00017500m, cost);
+        Assert.Null(await accounting.FinishAsync(row, AiRequestStatus.Succeeded, usage, null));
+        Assert.Equal(cost, await services.GetRequiredService<IAssistantStore>().DailySpendAsync(row.ReservationDay!.Value, default));
+        await using var db = Context();
+        var stored = await db.AiUsageRecords.AsNoTracking().SingleAsync(x => x.Id == row.Id);
+        Assert.Contains("standard-v1", stored.PricingQuoteJson);
+        Assert.Contains("returned-v1", stored.PricingResultJson);
+        Assert.DoesNotContain("returned-v2", stored.PricingResultJson);
+        Assert.Equal(cost, stored.EstimatedCostUsd);
+        using var snapshot = JsonDocument.Parse(stored.PricingResultJson!);
+        var version = snapshot.RootElement.GetProperty("result").GetProperty("exceededReservation");
+        Assert.True(version.GetBoolean());
+        var prices = snapshot.RootElement.GetProperty("result").GetProperty("lines");
+        var reproduced = decimal.Round(prices.EnumerateArray().Sum(line =>
+            line.GetProperty("tokens").GetInt32() * line.GetProperty("rate").GetDecimal() / 1_000_000m),
+            8, MidpointRounding.ToEven);
+        Assert.Equal(cost, reproduced);
+        var data = await services.GetRequiredService<IAiUsageRepository>().GetSummaryAsync(new(null, null, null, null, null), default);
+        Assert.Equal(cost, data.Accounting!.CalculatedUsd);
+
+        var unpriced = (await accounting.StartAsync("MaterialAnalysis", requested.Model, null, "admin",
+            null, 1, null, null, default))!;
+        Assert.Null(await accounting.FinishAsync(unpriced, AiRequestStatus.Succeeded, usage with { ReturnedModel = "unknown" }, null));
+        var report = services.GetRequiredService<IAiUsageRepository>();
+        var legacyPricing = new OpenAiUsageCostCalculator(Microsoft.Extensions.Options.Options.Create(new OpenAiOptions
+        {
+            Pricing = new() { [requested.Model] = new() { InputPerMillionTokensUsd = 1m, OutputPerMillionTokensUsd = 1m } }
+        }));
+        Assert.Equal(0, (await report.RecalculateMissingCostsAsync(legacyPricing, default)).Updated);
+        var unknown = await db.AiUsageRecords.AsNoTracking().SingleAsync(x => x.Id == unpriced.Id);
+        Assert.Null(unknown.EstimatedCostUsd);
+        Assert.Contains("ModelMismatch", unknown.PricingResultJson);
+        Assert.Equal(cost, (await db.AiUsageRecords.AsNoTracking().SingleAsync(x => x.Id == row.Id)).EstimatedCostUsd);
+    }
+
+    private sealed class PricingClock(DateTimeOffset now) : MathArchive.Application.Common.IClock
+    {
+        public DateTimeOffset UtcNow { get; set; } = now;
+    }
+
+    [Fact]
+    public async Task Stale_dispatch_remains_visible_and_excluded_from_backfill_after_restart()
+    {
+        var started = DateTimeOffset.UtcNow.AddHours(-1);
+        var stale = CreateAttempt(0.02m, started);
+        using (var services = Services())
+        {
+            var attempts = services.GetRequiredService<IAiAttemptRepository>();
+            Assert.True(await attempts.PrepareAsync(stale, 1m, default));
+            Assert.True(await attempts.MarkDispatchedAsync(stale.Id, started, default));
+        }
+
+        using var restarted = Services();
+        var usage = restarted.GetRequiredService<IAiUsageRepository>();
+        var query = new AiUsageQuery(started.AddMinutes(-1), null, null, null, "TutorAgent");
+        var history = Assert.Single((await usage.GetHistoryAsync(query, default)).Items);
+        Assert.True(history.Unresolved);
+        Assert.Null(history.InputTokens);
+        Assert.Null(history.EstimatedCostUsd);
+        Assert.Equal(0.02m, history.ReservedUsd);
+        var report = (await usage.GetSummaryAsync(query, default)).Accounting!;
+        Assert.Equal(1, report.Unresolved);
+        Assert.Equal(0.02m, report.HeldReservationUsd);
+        Assert.Null(report.CalculatedUsd);
+        var backfill = await usage.RecalculateMissingCostsAsync(restarted.GetRequiredService<IOpenAiUsageCostCalculator>(), default);
+        Assert.Equal(new AiCostRecalculationResult(0, 0), backfill);
+        Assert.Equal(0.02m, await restarted.GetRequiredService<IAssistantStore>().DailySpendAsync(stale.ReservationDay!.Value, default));
+    }
+
+    [Fact]
+    public async Task Mixed_request_finalizes_independent_attempts_and_parent_uses_canonical_total()
+    {
+        using var services = Services();
+        var store = services.GetRequiredService<IAssistantStore>();
+        await store.SaveSettingsAsync(new AssistantOptions { Enabled = true, RagEnabled = false,
+            GeneralKnowledgeFallback = true }, default);
+        var result = await services.GetRequiredService<AssistantOrchestrator>()
+            .QueryAsync(new("Поясни похідні та створи вправи"), "actor", default);
+        var correlation = result.RequestId.ToString();
+        await using var db = Context();
+        var entries = await db.AiUsageRecords.Where(x => x.RequestId == correlation).ToListAsync();
+        Assert.Equal(3, entries.Count);
+        Assert.Equal(3, entries.Select(x => x.AttemptNumber).Distinct().Count());
+        Assert.Contains(entries, x => x.Operation == "TutorAgent");
+        Assert.Contains(entries, x => x.Operation == "ExerciseAgent");
+        Assert.All(entries, x => Assert.Equal(AiRequestStatus.Succeeded, x.Status));
+        Assert.Equal(entries.Sum(x => x.EstimatedCostUsd), (await store.RequestAsync(result.RequestId, default))!.CostUsd);
+    }
+
     [Fact]
     public async Task Retrieval_filters_grade_topic_material_and_excludes_low_relevance_or_pending_chunks()
     {

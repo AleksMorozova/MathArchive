@@ -233,7 +233,8 @@ public sealed class MaterialAnalysisServiceTests
     {
         var options = Options.Create(new OpenAiOptions { Model = "test-model" });
         return new MaterialAnalysisService(client, usage, new UploadedFileValidator(),
-            new OpenAiUsageCostCalculator(options), new FakeClock(), options, NullLogger<MaterialAnalysisService>.Instance);
+            new AiAttemptAccounting(usage, new OpenAiUsageCostCalculator(options), new FakeClock(), NullLogger<AiAttemptAccounting>.Instance),
+            new FakeClock(), options);
     }
 
     private static UploadedFile JpegFile(string fileName = "scan.jpg") => new(new MemoryStream([0xff, 0xd8, 0xff, 0x00]), fileName, "image/jpeg", 4);
@@ -244,9 +245,32 @@ public sealed class MaterialAnalysisServiceTests
         public IReadOnlyList<string> AllowedTypes { get; private set; } = [];
         public Task<OpenAiAnalysisResult> AnalyzeAsync(UploadedFile file, IReadOnlyList<string> documentTypes, CancellationToken cancellationToken) { CallCount++; AllowedTypes = documentTypes; return Task.FromResult(result); }
     }
-    private sealed class FakeUsage : IAiUsageRepository
+    private sealed class FakeUsage : IAiUsageRepository, IAiAttemptRepository
     {
         public bool Fail { get; init; }
+        private AiUsageRecord? attempt;
+        public Task<bool> PrepareAsync(AiUsageRecord row, decimal? limit, CancellationToken ct)
+        {
+            attempt = row;
+            return Task.FromResult(true);
+        }
+
+        public Task<bool> MarkDispatchedAsync(Guid id, DateTimeOffset at, CancellationToken ct) =>
+            Task.FromResult(attempt?.Id == id);
+
+        public Task<bool> PersistCompletionAsync(Guid id, AiAttemptCompletion completion) => FinalizeAsync(id, completion, default);
+
+        public async Task<bool> FinalizeAsync(Guid id, AiAttemptCompletion completion, CancellationToken ct)
+        {
+            if (attempt is not { } row || row.Id != id) return false;
+            var usage = completion.Usage;
+            await AddAsync(new AiUsageRecord(row.StartedAt, row.Operation, row.Model, completion.Status, completion.DurationMs,
+                usage.Input, usage.Output, usage.Total, usage.HttpStatus, row.RequestId, completion.Error,
+                completion.CalculatedCost, row.AdminId), ct);
+            attempt = null;
+            return true;
+        }
+
         public List<AiUsageRecord> Records { get; } = [];
         public Task AddAsync(AiUsageRecord record, CancellationToken cancellationToken) { if (Fail) throw new InvalidOperationException(); Records.Add(record); return Task.CompletedTask; }
         public Task<AiUsageSummaryData> GetSummaryAsync(AiUsageQuery query, CancellationToken cancellationToken) => Task.FromResult(new AiUsageSummaryData(0, 0, 0, 0, 0, 0, null, null));

@@ -1,5 +1,6 @@
 using MathArchive.Application.Assistant;
 using MathArchive.Domain.Assistant;
+using MathArchive.Domain.AiUsage;
 using MathArchive.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -32,6 +33,11 @@ public sealed class RagPendingIndexer(IServiceScopeFactory scopes, ILogger<RagPe
         }
     }
 
+    public static IQueryable<AiUsageRecord> UncertainIndexCalls(MathArchiveDbContext db) =>
+        db.AiUsageRecords.Where(x => (x.Operation == "IndexVision" || x.Operation == "IndexEmbedding") &&
+            x.DispatchedAt != null && (x.CompletedAt == null ||
+                (x.Status != AiRequestStatus.Succeeded && (x.InputTokens == null || x.OutputTokens == null))));
+
     public static async Task<TimeSpan> ProcessPendingAsync(IServiceProvider services, CancellationToken ct)
     {
         var store = services.GetRequiredService<IAssistantStore>();
@@ -39,7 +45,12 @@ public sealed class RagPendingIndexer(IServiceScopeFactory scopes, ILogger<RagPe
         if (!settings.RagEnabled || await store.DailySpendAsync(DateOnly.FromDateTime(DateTime.UtcNow), ct) >= settings.DailyBudgetUsd)
             return DeferredInterval;
         var db = services.GetRequiredService<MathArchiveDbContext>();
+        var uncertainCalls = UncertainIndexCalls(db);
+        var now = DateTimeOffset.UtcNow;
         var ids = await db.Set<RagIndexState>().AsNoTracking()
+            .Where(state => state.IndexClaimUntil == null || state.IndexClaimUntil <= now)
+            .Where(state => !uncertainCalls.Any(call => call.MaterialId == state.MaterialId &&
+                (state.PaidRetryApprovedAt == null || call.StartedAt >= state.PaidRetryApprovedAt)))
             .Where(x => x.Status == "Pending" || x.Status == "Indexing" ||
                 x.Status == RagIndexState.PendingVision || x.Status == RagIndexState.IndexingVision ||
                 (x.Status == "Failed" && (x.ExtractionError == "DailyBudget" || x.ExtractionError == "Disabled")))

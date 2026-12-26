@@ -27,7 +27,7 @@ For a Render service using `OpenAI__Model=gpt-4o-mini`, the exact optional price
 
 Do not commit the key. `appsettings.json` includes the standard text-token prices for `gpt-4o-mini` verified against the [official model pricing](https://developers.openai.com/api/docs/models/gpt-4o-mini) on 2026-09-15: USD 0.15 per million input tokens and USD 0.60 per million output tokens. The estimate uses the reported input and output token totals; cached-input discounts and other billing adjustments are not separately applied. Review these rates whenever OpenAI pricing changes. For a different model, set **both** rates using the exact model name, for example `OpenAI__Pricing__gpt-4o-mini-2024-07-18__InputPerMillionTokensUsd` and its `OutputPerMillionTokensUsd` partner. Render environment variables override JSON defaults. Restart the backend after changing them. Startup prints only the configured model name and whether pricing is available; it never prints the API key or rates. Unknown models or missing token counts retain `null` cost, displayed as **Не розраховано**.
 
-The admin-only `POST /api/admin/ai-usage/recalculate-costs` recalculates existing rows with null estimated cost using stored model/input/output tokens and the **currently configured** prices. It makes no OpenAI request and does not overwrite priced rows. The response has `updated` and `skipped` counts; repeating it is safe. For example, after signing in and setting a backend admin JWT locally:
+The admin-only `POST /api/admin/ai-usage/recalculate-costs` recalculates legacy rows with null estimated cost using stored model/input/output tokens and the **currently configured** prices. It makes no OpenAI request and does not overwrite priced rows. The response has `updated` and `skipped` counts; repeating it is safe. For example, after signing in and setting a backend admin JWT locally:
 
 ```powershell
 $env:MATHARCHIVE_ADMIN_JWT = '<local-admin-jwt>'
@@ -46,7 +46,7 @@ Only the administrator's uploaded educational image is sent as visual input. It 
 
 The repository currently contains no official МТВ/open-book logo asset. V1 therefore instructs the image model to render a small restrained МТВ identity. For deterministic programmatic logo compositing, first add an approved transparent logo asset; do not substitute the lyceum logo or favicon.
 
-Image-generation cost is recorded only when the API returns token usage and matching `OpenAI__Pricing__...` values are configured for `OpenAI__ImageModel`. Otherwise the admin telemetry correctly displays the cost as not calculated. Consult current OpenAI pricing before adding those values; image-model pricing can differ from text-model pricing.
+Image edit cost requires a typed `ImageEdits` tariff for the applicable image model and provider-reported text/image usage. A two-rate text map cannot price an image edit. [Configure an effective-dated image tariff](AI_COST_ACCOUNTING_PHASE_2.md#configuration-and-history).
 
 ## Local verification
 
@@ -59,4 +59,4 @@ Image-generation cost is recorded only when the API returns token usage and matc
 7. Temporarily unset the API key to verify that failure retains the file and values and that manual creation remains available.
 8. Open `/admin/image-transform`, upload a supported image, create a poster, compare both previews, and download the generated PNG.
 
-Telemetry stores only model, status, usage, duration, safe error metadata, request ID, estimated cost, and authenticated admin name. It never stores prompts, filenames, file content, base64, recognized text, API keys, full responses, or stack traces. `TelemetryRetentionDays` records the intended retention period; automatic deletion is deliberately deferred until the small single-admin project has enough volume to justify scheduled cleanup.
+Attempt accounting stores operational metadata including the model, lifecycle, usage, duration, correlation identifiers, rate snapshot, estimated cost and authenticated admin name. See [the accounting lifecycle](AI_COST_ACCOUNTING_PHASE_1.md). It never stores prompts, filenames, file content, base64, recognized text, API keys, full responses, or stack traces. `TelemetryRetentionDays` records the intended retention period; automatic deletion is deliberately deferred until the small single-admin project has enough volume to justify scheduled cleanup.

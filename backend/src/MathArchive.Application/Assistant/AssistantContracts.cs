@@ -1,3 +1,4 @@
+using MathArchive.Application.Ai;
 using MathArchive.Domain.Assistant;
 
 namespace MathArchive.Application.Assistant;
@@ -37,7 +38,9 @@ public sealed class AssistantOptions
     public int MaxConcurrentRequests { get; set; } = 30;
     public int RetentionDays { get; set; } = 30;
 
-    public bool IsValid() => TopK is >= 1 and <= 10 && MinimumRelevance is >= 0 and <= 1 &&
+    public AiBudgetSettings Spending { get; set; } = new();
+
+    public bool IsValid() => Spending is not null && Spending.IsValid() && TopK is >= 1 and <= 10 && MinimumRelevance is >= 0 and <= 1 &&
         ChunkCharacters is >= 1000 and <= 4000 && ChunkOverlapCharacters >= 0 && ChunkOverlapCharacters < ChunkCharacters / 2 &&
         MaxDocumentCharacters is >= 4000 and <= 500000 && MaxPromptLength is >= 100 and <= 8000 &&
         MaxInputTokens is >= 1000 and <= 100000 && MaxOutputTokens is >= 100 and <= 4000 &&
@@ -54,14 +57,15 @@ public sealed record AssistantQuery(string Question, int? Grade = null, string? 
 public sealed record AssistantSource(Guid MaterialId, string Title, int? Grade, string Topic, string Url);
 public sealed record RetrievedChunk(Guid Id, string Content, double Relevance, AssistantSource Source);
 public sealed record AgentExecution(string AgentName, DateTimeOffset StartedAt, long DurationMs, bool Success,
-    string Model, int InputTokens, int OutputTokens, decimal CostUsd, bool IsParallel = false, string? ErrorCategory = null);
+    string Model, int? InputTokens, int? OutputTokens, decimal? CostUsd, bool IsParallel = false, string? ErrorCategory = null, Guid? AttemptId = null);
 public sealed record AssistantResult(Guid RequestId, string Answer, IReadOnlyList<AssistantSource> Sources, bool GeneralKnowledge);
-public sealed record ProviderResult(string Text, int InputTokens, int OutputTokens);
-public sealed record EmbeddingResult(float[] Vector, int InputTokens);
+public sealed record ProviderResult(string Text, int? InputTokens, int? OutputTokens, MathArchive.Application.Ai.ObservedAiUsage? Usage = null);
+public sealed record EmbeddingResult(float[] Vector, int? InputTokens, MathArchive.Application.Ai.ObservedAiUsage? Usage = null);
 public sealed record AgentResult(string Output, bool Success = true);
 public sealed class AssistantException(string category, string message, int status = 503) : Exception(message)
 {
     public string Category { get; } = category;
+    public MathArchive.Application.Ai.ObservedAiUsage? Usage { get; init; }
     public int Status { get; } = status;
 }
 
@@ -69,10 +73,9 @@ public interface IAssistantStore
 {
     Task<AssistantOptions> GetSettingsAsync(CancellationToken ct);
     Task SaveSettingsAsync(AssistantOptions settings, CancellationToken ct);
-    Task<bool> ReserveAsync(DateOnly day, decimal amount, decimal limit, CancellationToken ct);
-    Task SettleAsync(DateOnly day, decimal reserved, decimal actual, CancellationToken ct);
     Task<decimal> DailySpendAsync(DateOnly day, CancellationToken ct);
     Task SaveRequestAsync(AssistantRequest request, CancellationToken ct);
+    Task RecordDeliveryAsync(Guid id, string outcome, CancellationToken ct);
     Task<IReadOnlyList<AssistantRequest>> RequestsAsync(DateTimeOffset from, DateTimeOffset to, int page, CancellationToken ct);
     Task<AssistantRequest?> RequestAsync(Guid id, CancellationToken ct);
     Task<AssistantStatistics> StatisticsAsync(DateTimeOffset from, DateTimeOffset to, CancellationToken ct);
@@ -80,7 +83,11 @@ public interface IAssistantStore
 public sealed record AgentStatistics(string AgentName, int Calls, int Failures, long InputTokens, long OutputTokens, decimal CostUsd, double AverageDurationMs);
 public sealed record AssistantStatistics(int Requests, int Succeeded, int Failed, int RateLimited, int BudgetRejected,
     long InputTokens, long OutputTokens, decimal CostUsd, double AverageDurationMs, int LlmCalls, int RagSearches,
-    int ActiveUsers, int Retries, int RetrievedChunks, IReadOnlyList<AgentStatistics> Agents, int PeakConcurrency = 0, IReadOnlyList<UsageBreakdown>? Intents = null, IReadOnlyList<UsageBreakdown>? Topics = null, IReadOnlyList<UsageBreakdown>? HoursUtc = null, IReadOnlyList<AssistantDailyBucket>? DaysUtc = null);
+    int ActiveUsers, int Retries, int RetrievedChunks, IReadOnlyList<AgentStatistics> Agents, int PeakConcurrency = 0, IReadOnlyList<UsageBreakdown>? Intents = null, IReadOnlyList<UsageBreakdown>? Topics = null, IReadOnlyList<UsageBreakdown>? HoursUtc = null, IReadOnlyList<AssistantDailyBucket>? DaysUtc = null)
+{
+    public MathArchive.Application.Ai.AiAccountingTotals? Accounting { get; init; }
+    public MathArchive.Application.Ai.AiRequestEconomics? Economics { get; init; }
+}
 public sealed record AssistantDailyBucket(string Label, int Requests, decimal CostUsd);
 public sealed record UsageBreakdown(string Label, int Requests);
 public interface IAssistantProvider

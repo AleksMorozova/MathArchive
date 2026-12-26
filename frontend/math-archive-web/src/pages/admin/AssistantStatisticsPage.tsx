@@ -1,3 +1,5 @@
+import { ExecutionTimeline, RequestCostMetrics } from './AiRequestObservation';
+import { AiAccountingSummary } from './AiAccountingSummary';
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Alert, Box, Button, Chip, Drawer, Stack, Table, TableBody, TableCell, TableHead, TableRow, Tab, Tabs, TextField, MenuItem, Paper, Typography } from '@mui/material';
@@ -17,7 +19,7 @@ const agentLabel = (name: string) => agentNames[name] ?? name;
 const intentLabels: Record<string, string> = { Search: 'Пошук', Explain: 'Пояснення', GenerateExercises: 'Вправи', Solve: 'Розв’язання', CheckSolution: 'Перевірка', Mixed: 'Змішаний запит', Unknown: 'Не визначено' };
 const statusLabels: Record<string, string> = {
   Succeeded: 'Успішно', Started: 'Розпочато', Failed: 'Помилка', Cancelled: 'Скасовано', TimedOut: 'Час вичерпано',
-  RateLimited: 'Обмежено частоту', DailyBudget: 'Денний бюджет', RequestBudget: 'Бюджет запиту',
+  RateLimited: 'Обмежено частоту', DailyBudget: 'Ліміт витрат AI', RequestBudget: 'Бюджет запиту',
   VerificationFailed: 'Не пройшов перевірку', Disabled: 'Вимкнено',
 };
 function readRows<T>(json: string): T[] {
@@ -26,7 +28,7 @@ function readRows<T>(json: string): T[] {
     return Array.isArray(data) ? data.filter(row => row != null && typeof row === 'object') : [];
   } catch { return []; }
 }
-interface Execution { AgentName: string; Model: string; InputTokens: number; OutputTokens: number; CostUsd: number; DurationMs: number; Success: boolean; IsParallel: boolean; ErrorCategory?: string }
+interface Execution { AgentName: string; Model: string; InputTokens: number | null; OutputTokens: number | null; CostUsd: number | null; DurationMs: number; Success: boolean; IsParallel: boolean; ErrorCategory?: string }
 interface Source { MaterialId: string; Title: string }
 export function AssistantStatisticsPage() {
   const client = useQueryClient();
@@ -52,6 +54,7 @@ export function AssistantStatisticsPage() {
   }) ?? [];
   const agentCost = agents.reduce((total, agent) => total + agent.costUsd, 0);
   return <Dashboard title="Статистика AI-помічника" description="Навчальні запити · робота агентів, витрати й технічна надійність">
+    {data?.accounting && <AiAccountingSummary totals={data.accounting} />}
     <Paper variant="outlined" sx={{ ...panelStyle, py: 1.5 }}>
       <DateControls inline {...dates} onDate={(field, value) => changeDates({ ...dates, [field]: value })}
         onPreset={days => changeDates(presetDates(days))}><Button size="small" onClick={refresh}>Оновити</Button></DateControls>
@@ -66,11 +69,12 @@ export function AssistantStatisticsPage() {
       {tab !== 3 && stats.isLoading && <LoadingState />}
       {tab === 0 && data && <>
         <Metrics primary items={[
-          ['Орієнтовна вартість', money(data.costUsd), data.requests ? `${money(data.costUsd / data.requests)} / запит` : 'Середня вартість —'],
+          ['Орієнтовна вартість', money(data.costUsd), 'Записані оцінки в обраному періоді'],
           ['Запитів', data.requests, `${count(data.llmCalls)} викликів LLM`],
           ['Технічний успіх', successRate(data.succeeded, data.requests), `${count(data.succeeded)} успішних · ${count(data.failed)} неуспішних`],
           ['Середня тривалість', data.requests ? duration(data.averageDurationMs) : '—', 'Від початку запиту до завершення'],
         ]} />
+        {data.economics && <RequestCostMetrics data={data.economics} />}
         {data.requests === 0 ? <Alert severity="info">Запитів за цей період немає.</Alert> : <>
           <Box sx={analyticsGrid}>
             <Timeline title={data.daysUtc ? 'Запити за днями (UTC)' : 'Запити за годинами (UTC)'}
@@ -142,6 +146,6 @@ export function AssistantStatisticsPage() {
         </Stack>}
       </DashboardSection>}
     </Stack>
-    <Drawer anchor="right" open={!!selected} onClose={() => setSelected(null)} slotProps={{ paper: { role: 'dialog', 'aria-modal': true, 'aria-labelledby': 'ai-request-detail-title', sx: { width: 'min(100%, 580px)', p: 2.5 } } }}><Stack direction="row" justifyContent="space-between" alignItems="center" gap={1} sx={{ mb: 2 }}><Typography id="ai-request-detail-title" component="h2" variant="h6">Деталі запиту</Typography><Button onClick={() => setSelected(null)}>Закрити</Button></Stack>{detail.isLoading && <LoadingState />}{detail.isError && <Alert severity="error">{getApiErrorMessage(detail.error)}</Alert>}{detail.data && <Stack gap={2}><Typography sx={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{detail.data.query}</Typography><Typography>Намір: {intentLabels[detail.data.intent] ?? detail.data.intent} · Статус: {statusLabels[detail.data.status] ?? detail.data.status} · Повторів: {detail.data.retries} · Фрагментів: {detail.data.retrievedChunks}</Typography>{readRows<Execution>(detail.data.executionsJson).map((e, i) => <Typography key={i}>{i+1}. {agentLabel(e.AgentName)}{e.IsParallel ? ' (паралельно)' : ''} · {e.Model} · {e.InputTokens}/{e.OutputTokens} токенів · {money(e.CostUsd)} · {e.DurationMs} мс · {e.Success ? 'Успішно' : e.ErrorCategory}</Typography>)}<Typography variant="h6">Отримані матеріали</Typography>{readRows<Source>(detail.data.sourcesJson).map(s => <Typography key={s.MaterialId}>{s.Title}</Typography>)}<Typography variant="h6">Відповідь</Typography><Typography sx={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{detail.data.answer || 'Відповіді немає.'}</Typography></Stack>}</Drawer>
+    <Drawer anchor="right" open={!!selected} onClose={() => setSelected(null)} slotProps={{ paper: { role: 'dialog', 'aria-modal': true, 'aria-labelledby': 'ai-request-detail-title', sx: { width: 'min(100%, 580px)', p: 2.5 } } }}><Stack direction="row" justifyContent="space-between" alignItems="center" gap={1} sx={{ mb: 2 }}><Typography id="ai-request-detail-title" component="h2" variant="h6">Деталі запиту</Typography><Button onClick={() => setSelected(null)}>Закрити</Button></Stack>{detail.isLoading && <LoadingState />}{detail.isError && <Alert severity="error">{getApiErrorMessage(detail.error)}</Alert>}{detail.data && <Stack gap={2}><Box component="details"><Typography component="summary">Текст запитання</Typography><Typography sx={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{detail.data.query}</Typography></Box><Typography>Намір: {intentLabels[detail.data.intent] ?? detail.data.intent} · Статус: {statusLabels[detail.data.status] ?? detail.data.status} · Повторів: {detail.data.retries} · Фрагментів: {detail.data.retrievedChunks}</Typography>{readRows<Execution>(detail.data.executionsJson).map((e, i) => <Typography key={i}>{i+1}. {agentLabel(e.AgentName)}{e.IsParallel ? ' (паралельно)' : ''} · {e.Model} · {e.InputTokens ?? '—'}/{e.OutputTokens ?? '—'} токенів · {money(e.CostUsd)} · {e.DurationMs} мс · {e.Success ? 'Успішно' : e.ErrorCategory}</Typography>)}<ExecutionTimeline request={detail.data} /><Typography variant="h6">Отримані матеріали</Typography>{readRows<Source>(detail.data.sourcesJson).map(s => <Typography key={s.MaterialId}>{s.Title}</Typography>)}<Box component="details"><Typography component="summary">Текст відповіді</Typography><Typography sx={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{detail.data.answer || 'Відповіді немає.'}</Typography></Box></Stack>}</Drawer>
   </Dashboard>;
 }

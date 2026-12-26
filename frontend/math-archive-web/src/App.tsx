@@ -33,6 +33,7 @@ const AdminStoragePage = lazy(() => import('./pages/admin/AdminStoragePage').the
 const AnalyticsPage = lazy(() => import('./pages/admin/AnalyticsPage').then((module) => ({ default: module.AnalyticsPage })));
 const AiMaterialFormPage = lazy(() => import('./pages/admin/AiMaterialFormPage').then((module) => ({ default: module.AiMaterialFormPage })));
 const AiUsagePage = lazy(() => import('./pages/admin/AiUsagePage').then((module) => ({ default: module.AiUsagePage })));
+const AiReconciliationPage = lazy(() => import('./pages/admin/AiReconciliationPage').then((module) => ({ default: module.AiReconciliationPage })));
 const ImagePosterPage = lazy(() => import('./pages/admin/ImagePosterPage').then((module) => ({ default: module.ImagePosterPage })));
 
 const AssistantPage = lazy(() => import('./pages/AssistantPage').then(m => ({ default: m.AssistantPage })));
@@ -89,6 +90,7 @@ const router = createBrowserRouter([
       { path: 'nora', element: <AdminNoraPage /> },
       { path: 'analytics', element: <AnalyticsPage /> },
       { path: 'ai-usage', element: <AiUsagePage /> },
+      { path: 'ai-usage/reconciliation', element: <AiReconciliationPage /> },
       { path: 'assistant', element: <AssistantAdminPage protectNavigation /> },
       { path: 'assistant/statistics', element: <AssistantStatisticsPage /> }
     ]

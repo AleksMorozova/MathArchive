@@ -38,6 +38,9 @@ public sealed class AssistantRequest
     public decimal CostUsd { get; set; }
     public int Retries { get; set; }
     public int RetrievedChunks { get; set; }
+    public string? DeliveryOutcome { get; set; }
+    public int? ReusedEmbeddings { get; set; }
+    public bool? ReusedExtractedText { get; set; }
 }
 
 // Reserved spend survives restarts. Unknown provider outcomes retain their reservation.
@@ -64,4 +67,6 @@ public sealed class RagIndexState
     public string Status { get; set; } = "Pending";
     public DateTimeOffset? IndexedAt { get; set; }
     public bool FullReindex { get; set; }
+    public DateTimeOffset? PaidRetryApprovedAt { get; set; }
+    public DateTimeOffset? IndexClaimUntil { get; set; }
 }

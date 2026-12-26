@@ -23,6 +23,8 @@ public sealed class AiUsageService(IAiUsageRepository repository, IClock clock, 
             data.AverageDurationMilliseconds, limit > 0 ? limit : null, percent, reached,
             reached && options.Value.BlockRequestsWhenLimitReached)
         {
+            LegacyPrecheckEnabled = limit > 0 && options.Value.BlockRequestsWhenLimitReached,
+            Accounting = data.Accounting,
             Breakdown = await repository.GetBreakdownAsync(normalizedQuery, cancellationToken)
         };
     }

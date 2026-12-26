@@ -7,6 +7,7 @@ using MathArchive.Application.Documents;
 using FluentValidation;
 using Microsoft.Extensions.DependencyInjection;
 using MathArchive.Domain.Assistant;
+using MathArchive.Domain.AiUsage;
 using MathArchive.Domain.Documents;
 using MathArchive.Infrastructure.Ai;
 using MathArchive.Infrastructure.Assistant;
@@ -81,7 +82,7 @@ public sealed class RagExtractionTests(ApiIntegrationFixture fixture) : IAsyncLi
                 ["gpt-4o-mini"] = new() { InputPerMillionTokensUsd = 0.15m, OutputPerMillionTokensUsd = 0.60m },
                 ["text-embedding-3-small"] = new() { InputPerMillionTokensUsd = 0.02m },
                 ["other-embedding"] = new() { InputPerMillionTokensUsd = 0.02m } } });
-            var paid = new PaidAiService(Store, new AssistantTests.FakeProvider(), Embeddings, new OpenAiUsageCostCalculator(options), options, Vision);
+            var paid = new PaidAiService(Store, new AssistantTests.FakeProvider(), Embeddings, options, Store.Accounting(options), Vision);
             Indexer = new(Db, Files, Store, paid, new RagIndexLock(), NullLogger<RagIndexer>.Instance);
         }
         public void Dispose() => Db.Dispose();
@@ -118,6 +119,29 @@ public sealed class RagExtractionTests(ApiIntegrationFixture fixture) : IAsyncLi
             .AddSingleton<IRagIndexer>(h.Indexer).BuildServiceProvider();
         return await RagPendingIndexer.ProcessPendingAsync(services, default);
     }
+    [Fact]
+    public async Task Worker_skips_ambiguous_prior_dispatch_until_explicit_material_retry()
+    {
+        using var h = new Harness(Context(), Pdf(readable: true));
+        var document = await h.AddAsync(".pdf", "Teacher-approved text for linear equations and practice examples.");
+        var started = DateTimeOffset.UtcNow.AddMinutes(-20);
+        var attempt = new AiUsageRecord(started, "IndexEmbedding", "text-embedding-3-small",
+            AiRequestStatus.Prepared, 0, null, null, null, null, Guid.NewGuid().ToString(), null, null, null);
+        attempt.PrepareOpenAi(document.Id, 1, 0.001m, 0.02m, 0);
+        h.Db.AiUsageRecords.Add(attempt);
+        await h.Db.SaveChangesAsync();
+        await h.Db.AiUsageRecords.Where(x => x.Id == attempt.Id).ExecuteUpdateAsync(update => update
+            .SetProperty(x => x.Status, AiRequestStatus.Dispatched).SetProperty(x => x.DispatchedAt, started));
+
+        await RunPendingAsync(h);
+        Assert.Empty(h.Embeddings.Inputs);
+        await h.Indexer.ScheduleMissingAsync(document.Id, default);
+        await RunPendingAsync(h);
+        Assert.NotEmpty(h.Embeddings.Inputs);
+        Assert.Equal("Indexed", (await h.StateAsync(document.Id)).Status);
+        Assert.Equal(AiRequestStatus.Dispatched, (await h.Db.AiUsageRecords.SingleAsync(x => x.Id == attempt.Id)).Status);
+    }
+
     [Fact]
     public async Task PNG_upload_stays_available_and_worker_requires_explicit_vision()
     {

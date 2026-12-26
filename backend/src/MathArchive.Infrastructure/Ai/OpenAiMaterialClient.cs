@@ -9,7 +9,10 @@ namespace MathArchive.Infrastructure.Ai;
 
 public sealed class OpenAiMaterialClient(HttpClient httpClient, IOptions<OpenAiOptions> options) : IOpenAiMaterialClient
 {
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
+    {
+        DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
+    };
 
     public async Task<OpenAiAnalysisResult> AnalyzeAsync(UploadedFile file,
         IReadOnlyList<string> documentTypes, CancellationToken cancellationToken)
@@ -32,6 +35,8 @@ public sealed class OpenAiMaterialClient(HttpClient httpClient, IOptions<OpenAiO
         {
             model = configured.Model,
             store = false,
+            max_output_tokens = configured.MaterialBudgetEnvelope?.IsValid() == true
+                ? configured.MaterialBudgetEnvelope.OutputTokens : (int?)null,
             instructions = BuildInstructions(documentTypes, configured.MaximumPagesToAnalyze),
             input = new[] { new { role = "user", content } },
             text = new { format = new { type = "json_schema", name = "material_metadata", strict = true, schema = BuildSchema(documentTypes) } }
@@ -55,19 +60,22 @@ public sealed class OpenAiMaterialClient(HttpClient httpClient, IOptions<OpenAiO
             if (!response.IsSuccessStatusCode)
                 throw new MaterialAnalysisException("OpenAI could not analyze the material.", "OpenAiHttpError", 502,
                     (int)response.StatusCode, requestId);
-            await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
-            using var document = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken);
+            using var document = await OpenAiObservedUsage.ReadDocumentAsync(response,
+                (ex, observed) => new MaterialAnalysisException("OpenAI returned invalid JSON.", "InvalidResponse", inner: ex)
+                    { Usage = observed }, cancellationToken);
             var root = document.RootElement;
-            var text = FindOutputText(root) ?? throw new MaterialAnalysisException("OpenAI returned an empty result.", "EmptyResponse");
+            var usage = OpenAiObservedUsage.Read(root, response);
+            if (root.ValueKind != JsonValueKind.Object ||
+                (root.TryGetProperty("status", out var status) && (status.ValueKind != JsonValueKind.String || status.GetString() != "completed")))
+                throw new MaterialAnalysisException("OpenAI returned an incomplete result.", "IncompleteResponse") { Usage = usage };
+            var text = FindOutputText(root) ?? throw new MaterialAnalysisException("OpenAI returned an empty result.", "EmptyResponse") { Usage = usage };
             AiStructuredResult? structured;
             try { structured = JsonSerializer.Deserialize<AiStructuredResult>(text, JsonOptions); }
             catch (JsonException exception) { throw new MaterialAnalysisException("OpenAI returned an invalid result.", "InvalidStructuredOutput", inner: exception); }
-            if (structured is null) throw new MaterialAnalysisException("OpenAI returned an invalid result.", "InvalidStructuredOutput");
-            var usage = root.TryGetProperty("usage", out var usageElement) ? usageElement : default;
-            int? ReadUsage(string name) => usage.ValueKind == JsonValueKind.Object && usage.TryGetProperty(name, out var value) ? value.GetInt32() : null;
+            if (structured is null) throw new MaterialAnalysisException("OpenAI returned an invalid result.", "InvalidStructuredOutput") { Usage = usage };
             return new OpenAiAnalysisResult(structured.Title, structured.Grade, structured.Topic, structured.Type,
                 structured.Description, structured.Confidence ?? new FieldConfidence(null, null, null, null),
-                ReadUsage("input_tokens"), ReadUsage("output_tokens"), ReadUsage("total_tokens"), (int)response.StatusCode, requestId);
+                usage.Input, usage.Output, usage.Total, usage.HttpStatus, requestId, usage.ReturnedModel, usage.Details);
         }
     }
 
@@ -107,11 +115,14 @@ public sealed class OpenAiMaterialClient(HttpClient httpClient, IOptions<OpenAiO
     private static object NullableNumber() => new { type = new[] { "number", "null" }, minimum = 0, maximum = 1 };
     private static string? FindOutputText(JsonElement root)
     {
-        if (!root.TryGetProperty("output", out var output)) return null;
+        if (!root.TryGetProperty("output", out var output) || output.ValueKind != JsonValueKind.Array) return null;
         foreach (var item in output.EnumerateArray())
-            if (item.TryGetProperty("content", out var contents))
+            if (item.ValueKind == JsonValueKind.Object && item.TryGetProperty("content", out var contents) && contents.ValueKind == JsonValueKind.Array)
                 foreach (var content in contents.EnumerateArray())
-                    if (content.TryGetProperty("type", out var type) && type.GetString() == "output_text" && content.TryGetProperty("text", out var text)) return text.GetString();
+                    if (content.ValueKind == JsonValueKind.Object && content.TryGetProperty("type", out var type) &&
+                        type.ValueKind == JsonValueKind.String && type.GetString() == "output_text" &&
+                        content.TryGetProperty("text", out var text) && text.ValueKind == JsonValueKind.String)
+                        return text.GetString();
         return null;
     }
 

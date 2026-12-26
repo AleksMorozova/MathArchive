@@ -57,7 +57,7 @@ describe('AssistantPage', () => {
     await waitFor(() => expect(screen.getByLabelText('Твоє запитання')).toBeEnabled());
     fireEvent.change(screen.getByLabelText('Твоє запитання'), { target: { value: 'Поясни тему' } });
     fireEvent.click(screen.getByRole('button', { name: 'Запитати' }));
-    expect(await screen.findByText('Денний ліміт AI вичерпано. Спробуй завтра або переглянь матеріали.')).toBeInTheDocument();
+    expect(await screen.findByText('Ліміт AI вичерпано. Спробуй пізніше або переглянь матеріали.')).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('Твоє запитання'), { target: { value: 'Поясни рівняння' } });
     expect(screen.getByRole('button', { name: 'Запитати' })).toBeEnabled();
   });

@@ -1,3 +1,4 @@
+using MathArchive.Application.Ai;
 using System.Diagnostics;
 using System.Text.Json;
 using MathArchive.Domain.Assistant;
@@ -40,12 +41,14 @@ public sealed class AssistantOrchestrator(IAssistantStore store, AssistantAdmiss
 {
     public async Task<AssistantResult> QueryAsync(AssistantQuery query, string actorHash, CancellationToken ct)
     {
+        using var timing = AiTelemetry.Measure("assistant");
         var settings = await store.GetSettingsAsync(ct);
         if (string.IsNullOrWhiteSpace(query.Question) || query.Question.Length > settings.MaxPromptLength ||
             query.Grade is < 5 or > 11 || query.Topic?.Length > 150)
             throw new AssistantException("Validation", "Уведи запитання допустимої довжини та клас від 5 до 11.", 400);
         var request = new AssistantRequest { ActorHash = actorHash, Query = query.Question.Trim(), Grade = query.Grade, Topic = query.Topic };
-        var c = new AssistantContext(query with { Question = query.Question.Trim() }, settings, request.Id);
+        Activity.Current?.SetTag("ai.assistant_request_id", request.Id);
+        var c = new AssistantContext(query with { Question = query.Question.Trim() }, settings, request.Id) { CallerCancellation = ct };
         var timer = Stopwatch.StartNew();
         using var logScope = logger.BeginScope(new Dictionary<string, object> { ["AssistantRequestId"] = request.Id });
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -122,20 +125,28 @@ public sealed class AssistantOrchestrator(IAssistantStore store, AssistantAdmiss
         finally
         {
             request.DurationMs = timer.ElapsedMilliseconds;
+            request.DeliveryOutcome = request.Status == "Succeeded" ? "ResponsePending" : "NotSent";
             request.Retries = c.Retries;
             var executions = c.Executions.OrderBy(x => x.StartedAt).Select(x =>
                 x.AgentName == "VerifierAgent" && c.VerificationResults.TryGetValue(x.StartedAt, out var passed) && !passed
                     ? x with { Success = false, ErrorCategory = "VerificationFailed" } : x).ToArray();
             request.ExecutionsJson = JsonSerializer.Serialize(executions);
-            request.InputTokens = executions.Sum(x => x.InputTokens);
-            request.OutputTokens = executions.Sum(x => x.OutputTokens);
-            request.CostUsd = executions.Sum(x => x.CostUsd);
+            request.InputTokens = executions.Sum(x => x.InputTokens) ?? 0;
+            request.OutputTokens = executions.Sum(x => x.OutputTokens) ?? 0;
+            request.CostUsd = executions.Sum(x => x.CostUsd) ?? 0;
             using var auditTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
             try { await store.SaveRequestAsync(request, auditTimeout.Token); }
             catch (Exception ex) { logger.LogError(ex, "Assistant audit persistence failed for {AssistantRequestId}", request.Id); }
         }
 
-        await EnsureSourcesVisibleAsync(c, ct);
+        try { await EnsureSourcesVisibleAsync(c, ct); }
+        catch
+        {
+            using var auditTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            try { await store.RecordDeliveryAsync(request.Id, "NotSent", auditTimeout.Token); }
+            catch (Exception ex) { logger.LogError(ex, "Assistant delivery record failed for {AssistantRequestId}", request.Id); }
+            throw;
+        }
         return result;
     }
 
