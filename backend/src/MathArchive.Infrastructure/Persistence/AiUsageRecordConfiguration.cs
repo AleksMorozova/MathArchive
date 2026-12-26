@@ -24,6 +24,25 @@ public sealed class AiUsageRecordConfiguration : IEntityTypeConfiguration<AiUsag
         builder.Property(x => x.ErrorType).HasColumnName("error_type").HasMaxLength(100);
         builder.Property(x => x.EstimatedCostUsd).HasColumnName("estimated_cost_usd").HasPrecision(18, 8);
         builder.Property(x => x.AdminId).HasColumnName("admin_id").HasMaxLength(200);
+        builder.Property(x => x.Provider).HasMaxLength(32);
+        builder.Property(x => x.ReservationUsd).HasPrecision(18, 8);
+        builder.Property(x => x.PricingQuoteJson).HasColumnType("jsonb");
+        builder.Property(x => x.PricingResultJson).HasColumnType("jsonb");
+        builder.Property(x => x.RepeatReason).HasMaxLength(32);
+        builder.Property(x => x.LateEvidenceJson).HasColumnType("jsonb");
+        builder.Property(x => x.LateEvidenceAmendmentJson).HasColumnType("jsonb");
+        builder.Property(x => x.LateEvidenceConflictJson).HasColumnType("jsonb");
+        builder.Property(x => x.PendingCompletionJson).HasColumnType("jsonb");
+        builder.Property(x => x.LegacyEstimateJson).HasColumnType("jsonb");
+        builder.HasIndex(x => x.PendingCompletionRetryAt).HasFilter("\"PendingCompletionJson\" IS NOT NULL");
+        builder.Property(x => x.LateAdjustmentJson).HasColumnType("jsonb");
+        builder.Property(x => x.LateAdjustmentUsd).HasPrecision(18, 8);
+        builder.Property(x => x.BudgetScope).HasMaxLength(32);
+        builder.Property(x => x.BudgetResolutionAction).HasMaxLength(32);
+        builder.Property(x => x.BudgetResolutionJson).HasColumnType("jsonb");
+        builder.Property(x => x.BudgetAdjustmentUsd).HasPrecision(18, 8);
+        builder.HasIndex(x => x.RequestId);
+        builder.HasIndex(x => x.MaterialId);
         builder.HasIndex(x => x.StartedAt).HasDatabaseName("ix_ai_usage_records_started_at");
         builder.HasIndex(x => new { x.Status, x.StartedAt }).HasDatabaseName("ix_ai_usage_records_status_started_at");
     }

@@ -23,6 +23,7 @@ public static class DependencyInjection
         services.AddScoped<IMaterialAnalysisService, MaterialAnalysisService>();
         services.AddScoped<IImagePosterService, ImagePosterService>();
         services.AddScoped<AiUsageService>();
+        services.AddScoped<AiAttemptAccounting>();
         services.AddSingleton<IOpenAiUsageCostCalculator, OpenAiUsageCostCalculator>();
         services.AddSingleton<IClock, SystemClock>();
         services.AddScoped<IValidator<DocumentMetadata>, DocumentMetadataValidator>();

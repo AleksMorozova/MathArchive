@@ -83,6 +83,8 @@ public sealed class ApiIntegrationFixture : IAsyncLifetime
         await dbContext.Documents.ExecuteDeleteAsync();
         await dbContext.AnalyticsEvents.ExecuteDeleteAsync();
         await dbContext.AiUsageRecords.ExecuteDeleteAsync();
+        await dbContext.Database.ExecuteSqlRawAsync(
+            "TRUNCATE ai_reconciliation_reviews, ai_reconciliation_runs, ai_billing_imports");
         await dbContext.Set<MathArchive.Domain.Assistant.AssistantRequest>().ExecuteDeleteAsync();
         await dbContext.Set<MathArchive.Domain.Assistant.AssistantSetting>().ExecuteDeleteAsync();
         await dbContext.Set<MathArchive.Domain.Assistant.AiDailySpend>().ExecuteDeleteAsync();

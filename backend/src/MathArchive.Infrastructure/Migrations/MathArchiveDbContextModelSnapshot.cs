@@ -22,25 +22,6 @@ namespace MathArchive.Infrastructure.Migrations
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
-            modelBuilder.Entity("MathArchive.Domain.Nora.NoraSettings", b =>
-                {
-                    b.Property<int>("Id").HasColumnType("integer");
-                    b.Property<string>("AppearanceMode").IsRequired().HasMaxLength(12).HasColumnType("character varying(12)");
-                    b.Property<bool>("IsEnabled").HasColumnType("boolean");
-                    b.Property<string>("SelectedAppearance").IsRequired().HasMaxLength(12).HasColumnType("character varying(12)");
-                    b.Property<bool>("SeasonalEffectsEnabled").HasColumnType("boolean");
-                    b.Property<string>("BehaviorMode").IsRequired().HasMaxLength(8).HasColumnType("character varying(8)");
-                    b.Property<bool>("AutonomousExploration").HasColumnType("boolean");
-                    b.Property<bool>("HoverReaction").HasColumnType("boolean");
-                    b.Property<bool>("SearchReaction").HasColumnType("boolean");
-                    b.Property<bool>("DownloadReaction").HasColumnType("boolean");
-                    b.Property<bool>("IdleSleep").HasColumnType("boolean");
-                    b.Property<bool>("RecentMaterialsHint").HasColumnType("boolean");
-                    b.Property<DateTimeOffset?>("UpdatedAt").HasColumnType("timestamp with time zone");
-                    b.HasKey("Id");
-                    b.ToTable("nora_settings");
-                });
-
             modelBuilder.Entity("MathArchive.Domain.AiUsage.AiUsageRecord", b =>
                 {
                     b.Property<Guid>("Id")
@@ -52,6 +33,30 @@ namespace MathArchive.Infrastructure.Migrations
                         .HasMaxLength(200)
                         .HasColumnType("character varying(200)")
                         .HasColumnName("admin_id");
+
+                    b.Property<int?>("AttemptNumber")
+                        .HasColumnType("integer");
+
+                    b.Property<decimal?>("BudgetAdjustmentUsd")
+                        .HasPrecision(18, 8)
+                        .HasColumnType("numeric(18,8)");
+
+                    b.Property<string>("BudgetResolutionAction")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<string>("BudgetResolutionJson")
+                        .HasColumnType("jsonb");
+
+                    b.Property<string>("BudgetScope")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<DateTimeOffset?>("CompletedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset?>("DispatchedAt")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<long>("DurationMilliseconds")
                         .HasColumnType("bigint")
@@ -71,9 +76,34 @@ namespace MathArchive.Infrastructure.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("http_status_code");
 
+                    b.Property<decimal?>("InputRateUsd")
+                        .HasColumnType("numeric");
+
                     b.Property<int?>("InputTokens")
                         .HasColumnType("integer")
                         .HasColumnName("input_tokens");
+
+                    b.Property<string>("LateAdjustmentJson")
+                        .HasColumnType("jsonb");
+
+                    b.Property<decimal?>("LateAdjustmentUsd")
+                        .HasPrecision(18, 8)
+                        .HasColumnType("numeric(18,8)");
+
+                    b.Property<string>("LateEvidenceAmendmentJson")
+                        .HasColumnType("jsonb");
+
+                    b.Property<string>("LateEvidenceConflictJson")
+                        .HasColumnType("jsonb");
+
+                    b.Property<string>("LateEvidenceJson")
+                        .HasColumnType("jsonb");
+
+                    b.Property<string>("LegacyEstimateJson")
+                        .HasColumnType("jsonb");
+
+                    b.Property<Guid?>("MaterialId")
+                        .HasColumnType("uuid");
 
                     b.Property<string>("Model")
                         .IsRequired()
@@ -87,14 +117,56 @@ namespace MathArchive.Infrastructure.Migrations
                         .HasColumnType("character varying(64)")
                         .HasColumnName("operation");
 
+                    b.Property<decimal?>("OutputRateUsd")
+                        .HasColumnType("numeric");
+
                     b.Property<int?>("OutputTokens")
                         .HasColumnType("integer")
                         .HasColumnName("output_tokens");
+
+                    b.Property<string>("PendingCompletionJson")
+                        .HasColumnType("jsonb");
+
+                    b.Property<DateTimeOffset?>("PendingCompletionRetryAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("PricingQuoteJson")
+                        .HasColumnType("jsonb");
+
+                    b.Property<string>("PricingResultJson")
+                        .HasColumnType("jsonb");
+
+                    b.Property<string>("Provider")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<long?>("ProviderDurationMs")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("ProviderRequestId")
+                        .HasColumnType("text");
+
+                    b.Property<string>("RepeatReason")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
 
                     b.Property<string>("RequestId")
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)")
                         .HasColumnName("request_id");
+
+                    b.Property<DateOnly?>("ReservationDay")
+                        .HasColumnType("date");
+
+                    b.Property<decimal?>("ReservationUsd")
+                        .HasPrecision(18, 8)
+                        .HasColumnType("numeric(18,8)");
+
+                    b.Property<string>("ReturnedModel")
+                        .HasColumnType("text");
+
+                    b.Property<Guid?>("SettlementEvidenceId")
+                        .HasColumnType("uuid");
 
                     b.Property<DateTimeOffset>("StartedAt")
                         .HasColumnType("timestamp with time zone")
@@ -111,6 +183,13 @@ namespace MathArchive.Infrastructure.Migrations
                         .HasColumnName("total_tokens");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("MaterialId");
+
+                    b.HasIndex("PendingCompletionRetryAt")
+                        .HasFilter("\"PendingCompletionJson\" IS NOT NULL");
+
+                    b.HasIndex("RequestId");
 
                     b.HasIndex("StartedAt")
                         .HasDatabaseName("ix_ai_usage_records_started_at");
@@ -193,6 +272,9 @@ namespace MathArchive.Infrastructure.Migrations
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<string>("DeliveryOutcome")
+                        .HasColumnType("text");
+
                     b.Property<long>("DurationMs")
                         .HasColumnType("bigint");
 
@@ -224,6 +306,12 @@ namespace MathArchive.Infrastructure.Migrations
 
                     b.Property<int>("RetrievedChunks")
                         .HasColumnType("integer");
+
+                    b.Property<int?>("ReusedEmbeddings")
+                        .HasColumnType("integer");
+
+                    b.Property<bool?>("ReusedExtractedText")
+                        .HasColumnType("boolean");
 
                     b.Property<string>("SourcesJson")
                         .IsRequired()
@@ -344,7 +432,13 @@ namespace MathArchive.Infrastructure.Migrations
                     b.Property<bool>("FullReindex")
                         .HasColumnType("boolean");
 
+                    b.Property<DateTimeOffset?>("IndexClaimUntil")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<DateTimeOffset?>("IndexedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset?>("PaidRetryApprovedAt")
                         .HasColumnType("timestamp with time zone");
 
                     b.Property<string>("SourceFingerprint")
@@ -384,6 +478,10 @@ namespace MathArchive.Infrastructure.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created_at");
 
+                    b.Property<DateTimeOffset?>("DeactivatedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("deactivated_at_utc");
+
                     b.Property<string>("Description")
                         .HasMaxLength(2000)
                         .HasColumnType("character varying(2000)")
@@ -412,6 +510,12 @@ namespace MathArchive.Infrastructure.Migrations
                     b.Property<int?>("Grade")
                         .HasColumnType("integer")
                         .HasColumnName("grade");
+
+                    b.Property<bool>("IsActive")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(true)
+                        .HasColumnName("is_active");
 
                     b.Property<string>("OriginalFileName")
                         .IsRequired()
@@ -444,16 +548,6 @@ namespace MathArchive.Infrastructure.Migrations
                         .HasColumnName("trainer_grades")
                         .HasDefaultValueSql("ARRAY[]::integer[]");
 
-                    b.Property<bool>("IsActive")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("boolean")
-                        .HasDefaultValue(true)
-                        .HasColumnName("is_active");
-
-                    b.Property<DateTimeOffset?>("DeactivatedAtUtc")
-                        .HasColumnType("timestamp with time zone")
-                        .HasColumnName("deactivated_at_utc");
-
                     b.Property<bool>("TrainerPublished")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("boolean")
@@ -467,11 +561,11 @@ namespace MathArchive.Infrastructure.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("CreatedAt")
-                        .HasDatabaseName("ix_documents_created_at");
-
                     b.HasIndex("ContentHash")
                         .HasDatabaseName("ix_documents_content_hash");
+
+                    b.HasIndex("CreatedAt")
+                        .HasDatabaseName("ix_documents_created_at");
 
                     b.HasIndex("DocumentType")
                         .HasDatabaseName("ix_documents_document_type");
@@ -489,6 +583,58 @@ namespace MathArchive.Infrastructure.Migrations
                         .HasDatabaseName("ix_documents_grade_display_order");
 
                     b.ToTable("documents", (string)null);
+                });
+
+            modelBuilder.Entity("MathArchive.Domain.Nora.NoraSettings", b =>
+                {
+                    b.Property<int>("Id")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("AppearanceMode")
+                        .IsRequired()
+                        .HasMaxLength(12)
+                        .HasColumnType("character varying(12)");
+
+                    b.Property<bool>("AutonomousExploration")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("BehaviorMode")
+                        .IsRequired()
+                        .HasMaxLength(8)
+                        .HasColumnType("character varying(8)");
+
+                    b.Property<bool>("DownloadReaction")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("HoverReaction")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("IdleSleep")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("IsEnabled")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("RecentMaterialsHint")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("SearchReaction")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("SeasonalEffectsEnabled")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("SelectedAppearance")
+                        .IsRequired()
+                        .HasMaxLength(12)
+                        .HasColumnType("character varying(12)");
+
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("nora_settings", (string)null);
                 });
 
             modelBuilder.Entity("MathArchive.Domain.Testing.Student", b =>
@@ -773,6 +919,184 @@ namespace MathArchive.Infrastructure.Migrations
                     b.ToTable("test_images", (string)null);
                 });
 
+            modelBuilder.Entity("MathArchive.Infrastructure.Persistence.AiBillingImportRow", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("Active")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Actor")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Checksum")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateOnly>("From")
+                        .HasColumnType("date");
+
+                    b.Property<DateTimeOffset>("ImportedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Organization")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("ProjectKey")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Provider")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int>("RowCount")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("RowsJson")
+                        .IsRequired()
+                        .HasColumnType("jsonb");
+
+                    b.Property<string>("SourceChecksum")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("SummaryJson")
+                        .IsRequired()
+                        .HasColumnType("jsonb");
+
+                    b.Property<Guid?>("Supersedes")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateOnly>("ToExclusive")
+                        .HasColumnType("date");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Checksum")
+                        .IsUnique();
+
+                    b.HasIndex("Supersedes");
+
+                    b.HasIndex("Provider", "Organization", "ProjectKey", "From", "ToExclusive")
+                        .IsUnique()
+                        .HasFilter("\"Active\"");
+
+                    b.ToTable("ai_billing_imports", (string)null);
+                });
+
+            modelBuilder.Entity("MathArchive.Infrastructure.Persistence.AiReconciliationReviewRow", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Actor")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Cause")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<bool>("Confirmed")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Evidence")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Previous")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<Guid?>("PreviousReviewId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<Guid>("RunId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("State")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("PreviousReviewId");
+
+                    b.HasIndex("RunId");
+
+                    b.ToTable("ai_reconciliation_reviews", (string)null);
+                });
+
+            modelBuilder.Entity("MathArchive.Infrastructure.Persistence.AiReconciliationRunRow", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Actor")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateOnly>("From")
+                        .HasColumnType("date");
+
+                    b.Property<Guid?>("LastReviewId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Model")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Operation")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Organization")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Project")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Provider")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("ResultJson")
+                        .IsRequired()
+                        .HasColumnType("jsonb");
+
+                    b.Property<string>("ReviewState")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateOnly>("ToExclusive")
+                        .HasColumnType("date");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CreatedAt");
+
+                    b.ToTable("ai_reconciliation_runs", (string)null);
+                });
+
             modelBuilder.Entity("MathArchive.Domain.Assistant.RagChunk", b =>
                 {
                     b.HasOne("MathArchive.Domain.Documents.Document", null)
@@ -810,6 +1134,28 @@ namespace MathArchive.Infrastructure.Migrations
                     b.HasOne("MathArchive.Domain.Testing.StudentTest", null)
                         .WithMany()
                         .HasForeignKey("TestId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("MathArchive.Infrastructure.Persistence.AiBillingImportRow", b =>
+                {
+                    b.HasOne("MathArchive.Infrastructure.Persistence.AiBillingImportRow", null)
+                        .WithMany()
+                        .HasForeignKey("Supersedes")
+                        .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("MathArchive.Infrastructure.Persistence.AiReconciliationReviewRow", b =>
+                {
+                    b.HasOne("MathArchive.Infrastructure.Persistence.AiReconciliationReviewRow", null)
+                        .WithMany()
+                        .HasForeignKey("PreviousReviewId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("MathArchive.Infrastructure.Persistence.AiReconciliationRunRow", null)
+                        .WithMany()
+                        .HasForeignKey("RunId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });

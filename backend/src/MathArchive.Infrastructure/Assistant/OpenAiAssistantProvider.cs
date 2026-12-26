@@ -1,3 +1,4 @@
+using MathArchive.Infrastructure.Ai;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -24,27 +25,49 @@ public sealed class OpenAiAssistantProvider(HttpClient http, IOptions<OpenAiOpti
     }
     private static async Task<ProviderResult> ReadGenerationAsync(HttpResponseMessage response, CancellationToken ct)
     {
-        using var json = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
+        using var json = await OpenAiObservedUsage.ReadDocumentAsync(response,
+            (_, observed) => new AssistantException("InvalidResponse", "Не вдалося отримати коректну відповідь.")
+                { Usage = observed }, ct);
         var root = json.RootElement;
-        if (root.TryGetProperty("status", out var status) && status.GetString() != "completed")
-            throw new AssistantException("IncompleteResponse", "Не вдалося завершити відповідь. Спробуй коротше запитання.");
-        var text = string.Concat(root.GetProperty("output").EnumerateArray()
-            .Where(x => x.TryGetProperty("content", out _)).SelectMany(x => x.GetProperty("content").EnumerateArray())
-            .Where(x => x.GetProperty("type").GetString() == "output_text").Select(x => x.GetProperty("text").GetString()));
-        if (string.IsNullOrWhiteSpace(text)) throw new AssistantException("EmptyResponse", "Помічник не зміг відповісти.");
-        var usage = root.GetProperty("usage");
-        return new(text, usage.GetProperty("input_tokens").GetInt32(), usage.GetProperty("output_tokens").GetInt32());
+        var usage = OpenAiObservedUsage.Read(root, response);
+        try
+        {
+            if (root.TryGetProperty("status", out var status) && status.GetString() != "completed")
+                throw new AssistantException("IncompleteResponse", "Не вдалося завершити відповідь. Спробуй коротше запитання.") { Usage = usage };
+            var text = string.Concat(root.GetProperty("output").EnumerateArray()
+                .Where(x => x.TryGetProperty("content", out _)).SelectMany(x => x.GetProperty("content").EnumerateArray())
+                .Where(x => x.GetProperty("type").GetString() == "output_text").Select(x => x.GetProperty("text").GetString()));
+            if (string.IsNullOrWhiteSpace(text))
+                throw new AssistantException("EmptyResponse", "Помічник не зміг відповісти.") { Usage = usage };
+            return new(text, usage.Input, usage.Output, usage);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or KeyNotFoundException)
+        {
+            throw new AssistantException("InvalidResponse", "Не вдалося отримати коректну відповідь.") { Usage = usage };
+        }
     }
+
     public async Task<EmbeddingResult> EmbedAsync(string model, string text, CancellationToken ct)
     {
         using var response = await SendAsync("embeddings", new { model, input = text, encoding_format = "float" }, ct);
-        using var json = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
+        using var json = await OpenAiObservedUsage.ReadDocumentAsync(response,
+            (_, observed) => new AssistantException("InvalidResponse", "Не вдалося отримати коректну відповідь.")
+                { Usage = observed }, ct);
         var root = json.RootElement;
-        var vector = root.GetProperty("data")[0].GetProperty("embedding").EnumerateArray().Select(x => x.GetSingle()).ToArray();
-        if (vector.Length == 0 || vector.Any(x => !float.IsFinite(x)) || vector.All(x => x == 0))
-            throw new AssistantException("InvalidEmbedding", "Пошук тимчасово недоступний.");
-        return new(vector, root.GetProperty("usage").GetProperty("prompt_tokens").GetInt32());
+        var usage = OpenAiObservedUsage.Read(root, response, OpenAiOperation.Embeddings);
+        try
+        {
+            var vector = root.GetProperty("data")[0].GetProperty("embedding").EnumerateArray().Select(x => x.GetSingle()).ToArray();
+            if (vector.Length > 0 && vector.All(float.IsFinite) && vector.Any(x => x != 0))
+                return new(vector, usage.Input, usage);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or KeyNotFoundException or IndexOutOfRangeException or FormatException)
+        {
+            // Preserve any provider counters on an unusable vector response.
+        }
+        throw new AssistantException("InvalidEmbedding", "Пошук тимчасово недоступний.") { Usage = usage };
     }
+
     private async Task<HttpResponseMessage> SendAsync(string path, object body, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(options.Value.ApiKey)) throw new AssistantException("NotConfigured", "AI-помічник ще налаштовується.");
@@ -54,9 +77,10 @@ public sealed class OpenAiAssistantProvider(HttpClient http, IOptions<OpenAiOpti
         if (!response.IsSuccessStatusCode)
         {
             var status = (int)response.StatusCode;
+            var usage = new ObservedAiUsage(null, null, ProviderRequestId: OpenAiObservedUsage.RequestId(response), HttpStatus: status);
             response.Dispose();
             throw new AssistantException(status == 429 ? "ProviderLimit" : "ProviderFailure",
-                "AI-помічник зараз недоступний. Спробуй пізніше.", status == 429 ? 429 : 503);
+                "AI-помічник зараз недоступний. Спробуй пізніше.", status == 429 ? 429 : 503) { Usage = usage };
         }
         return response;
     }

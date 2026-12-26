@@ -84,8 +84,9 @@ public sealed class ImagePosterServiceTests
             ImageModel = "gpt-image-2",
             MaximumImageUploadBytes = maximumBytes
         });
-        return new ImagePosterService(client, usage ?? new FakeUsage(), new OpenAiUsageCostCalculator(options),
-            new FakeClock(), options, NullLogger<ImagePosterService>.Instance);
+        usage ??= new FakeUsage();
+        return new ImagePosterService(client, usage, new AiAttemptAccounting(usage, new OpenAiUsageCostCalculator(options),
+            new FakeClock(), NullLogger<AiAttemptAccounting>.Instance), new FakeClock(), options);
     }
 
     private static UploadedFile JpegFile() =>
@@ -111,8 +112,31 @@ public sealed class ImagePosterServiceTests
         }
     }
 
-    private sealed class FakeUsage : IAiUsageRepository
+    private sealed class FakeUsage : IAiUsageRepository, IAiAttemptRepository
     {
+        private AiUsageRecord? attempt;
+        public Task<bool> PrepareAsync(AiUsageRecord row, decimal? limit, CancellationToken ct)
+        {
+            attempt = row;
+            return Task.FromResult(true);
+        }
+
+        public Task<bool> MarkDispatchedAsync(Guid id, DateTimeOffset at, CancellationToken ct) =>
+            Task.FromResult(attempt?.Id == id);
+
+        public Task<bool> PersistCompletionAsync(Guid id, AiAttemptCompletion completion) => FinalizeAsync(id, completion, default);
+
+        public async Task<bool> FinalizeAsync(Guid id, AiAttemptCompletion completion, CancellationToken ct)
+        {
+            if (attempt is not { } row || row.Id != id) return false;
+            var usage = completion.Usage;
+            await AddAsync(new AiUsageRecord(row.StartedAt, row.Operation, row.Model, completion.Status, completion.DurationMs,
+                usage.Input, usage.Output, usage.Total, usage.HttpStatus, row.RequestId, completion.Error,
+                completion.CalculatedCost, row.AdminId), ct);
+            attempt = null;
+            return true;
+        }
+
         public List<AiUsageRecord> Records { get; } = [];
         public Task AddAsync(AiUsageRecord record, CancellationToken cancellationToken) { Records.Add(record); return Task.CompletedTask; }
         public Task<AiUsageSummaryData> GetSummaryAsync(AiUsageQuery query, CancellationToken cancellationToken) =>

@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Text.RegularExpressions;
 using FluentValidation;
 using MathArchive.Application.Common;
@@ -6,7 +5,6 @@ using MathArchive.Application.Documents;
 using MathArchive.Application.Files;
 using MathArchive.Domain.AiUsage;
 using MathArchive.Domain.Documents;
-using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace MathArchive.Application.Ai;
@@ -20,10 +18,9 @@ public sealed class MaterialAnalysisService(
     IOpenAiMaterialClient client,
     IAiUsageRepository usageRepository,
     IValidator<UploadedFile> fileValidator,
-    IOpenAiUsageCostCalculator costCalculator,
+    AiAttemptAccounting accounting,
     IClock clock,
-    IOptions<OpenAiOptions> options,
-    ILogger<MaterialAnalysisService> logger) : IMaterialAnalysisService
+    IOptions<OpenAiOptions> options) : IMaterialAnalysisService
 {
     private const string Operation = "MaterialAnalysis";
     private static readonly string[] AttributionMarkers =
@@ -39,18 +36,22 @@ public sealed class MaterialAnalysisService(
         await ValidateSignatureAsync(file, cancellationToken);
         await EnsureLimitAllowsRequestAsync(cancellationToken);
 
-        var startedAt = clock.UtcNow;
-        var stopwatch = Stopwatch.StartNew();
+        var attempt = (await accounting.StartAsync(Operation, options.Value.Model, Guid.NewGuid().ToString(), adminId,
+            null, 1, null, null, cancellationToken))!;
         OpenAiAnalysisResult? response = null;
+        ObservedAiUsage? failureUsage = null;
         var status = AiRequestStatus.Failed;
         string? errorType = null;
-        int? upstreamStatusCode = null;
-        string? requestId = null;
 
+        long? providerMs = null;
         try
         {
             var types = Enum.GetNames<DocumentType>();
-            response = await client.AnalyzeAsync(file, types, cancellationToken);
+            using (var timing = AiTelemetry.Measure("provider", Operation, attempt.Id))
+            {
+                try { response = await client.AnalyzeAsync(file, types, cancellationToken); }
+                finally { providerMs = timing.ElapsedMilliseconds; }
+            }
             var result = Normalize(response, types);
             status = AiRequestStatus.Succeeded;
             return result;
@@ -65,8 +66,8 @@ public sealed class MaterialAnalysisService(
         {
             status = exception.ErrorType == "Timeout" ? AiRequestStatus.TimedOut : AiRequestStatus.Failed;
             errorType = exception.ErrorType;
-            upstreamStatusCode = exception.UpstreamStatusCode;
-            requestId = exception.RequestId;
+            failureUsage = exception.Usage ?? new(null, null, ProviderRequestId: exception.RequestId,
+                HttpStatus: exception.UpstreamStatusCode);
             throw;
         }
         catch (Exception exception)
@@ -76,19 +77,9 @@ public sealed class MaterialAnalysisService(
         }
         finally
         {
-            stopwatch.Stop();
-            var cost = response is null ? null : costCalculator.Calculate(options.Value.Model, response.InputTokens, response.OutputTokens);
-            var record = new AiUsageRecord(startedAt, Operation, options.Value.Model, status, stopwatch.ElapsedMilliseconds,
-                response?.InputTokens, response?.OutputTokens, response?.TotalTokens, response?.HttpStatusCode ?? upstreamStatusCode,
-                response?.RequestId ?? requestId, errorType, cost, adminId);
-            try
-            {
-                await usageRepository.AddAsync(record, CancellationToken.None);
-            }
-            catch (Exception exception)
-            {
-                logger.LogError(exception, "AI usage telemetry could not be persisted for request {UsageRecordId}.", record.Id);
-            }
+            var usage = response is null ? failureUsage : new ObservedAiUsage(response.InputTokens, response.OutputTokens,
+                response.TotalTokens, response.RequestId, response.ReturnedModel, response.HttpStatusCode, response.Details);
+            await accounting.FinishAsync(attempt, status, usage, errorType, providerMs);
         }
     }
 

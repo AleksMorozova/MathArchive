@@ -28,7 +28,8 @@ public static class DependencyInjection
         services.AddDbContext<MathArchiveDbContext>(options =>
             options.UseNpgsql(configuration.GetConnectionString("DefaultConnection")));
 
-        services.Configure<AssistantOptions>(configuration.GetSection("Assistant"));
+        services.AddOptions<AssistantOptions>().Bind(configuration.GetSection("Assistant"))
+            .Validate(options => options.Spending is not null && options.Spending.IsValid(), "Invalid AI budget policy configuration.");
         services.AddSingleton<IAssistantStore, AssistantStore>();
         services.AddSingleton<AssistantAdmission>();
         services.AddSingleton<RagIndexLock>();
@@ -52,6 +53,13 @@ public static class DependencyInjection
         services.AddScoped<MathArchive.Application.Testing.ITestingRepository, MathArchive.Infrastructure.Testing.TestingRepository>();
         services.AddScoped<MathArchive.Application.Analytics.IAnalyticsRepository, AnalyticsRepository>();
         services.AddScoped<IAiUsageRepository, AiUsageRepository>();
+        services.AddScoped<AiUsageRepository>();
+        services.AddScoped<IAiAttemptRepository>(sp => sp.GetRequiredService<AiUsageRepository>());
+        services.AddScoped<IAiBudgetRepository, AiUsageRepository>();
+        services.AddScoped<IAiObservabilityRepository, AiUsageRepository>();
+        services.Configure<AiObservationOptions>(configuration.GetSection("AiObservability"));
+        services.AddScoped<IAiReconciliationStore, AiReconciliationStore>();
+        services.Configure<AiReconciliationOptions>(configuration.GetSection("AiReconciliation"));
         services.AddHttpClient<IOpenAiMaterialClient, OpenAiMaterialClient>(client =>
         {
             client.BaseAddress = new Uri("https://api.openai.com/v1/");
@@ -81,6 +89,7 @@ public static class DependencyInjection
             services.AddHostedService<AssistantAuditRetention>();
             services.AddHostedService<RagPendingIndexer>();
             services.AddHostedService<AiUsageCostBackfillService>();
+            services.AddHostedService<AiPendingCompletionRecovery>();
             services.AddHostedService<DevelopmentSeedData>();
         }
 

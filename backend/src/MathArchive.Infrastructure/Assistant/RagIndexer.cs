@@ -5,13 +5,13 @@ using System.Text.Json;
 using System.Xml;
 using System.Xml.Linq;
 using MathArchive.Application.Assistant;
+using MathArchive.Application.Ai;
 using MathArchive.Application.Files;
 using MathArchive.Domain.Assistant;
 using MathArchive.Domain.Documents;
 using MathArchive.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
-using Npgsql;
 using UglyToad.PdfPig;
 using UglyToad.PdfPig.DocumentLayoutAnalysis.TextExtractor;
 
@@ -61,7 +61,12 @@ public sealed class RagIndexer(MathArchiveDbContext db, IFileStorage files, IAss
         {
             var state = await db.Set<RagIndexState>().FindAsync([document.Id], ct);
             if (state is null) db.Add(state = new RagIndexState { MaterialId = document.Id });
-            if (state.Status is "Indexing" or RagIndexState.IndexingVision or RagIndexState.PendingVision) continue;
+            if (materialId is not null)
+            {
+                state.PaidRetryApprovedAt = DateTimeOffset.UtcNow;
+                if (state.Status is RagIndexState.IndexingVision or RagIndexState.PendingVision) continue;
+            }
+            else if (state.Status is "Indexing" or RagIndexState.IndexingVision or RagIndexState.PendingVision) continue;
             if (materialId is null && state.Status == "Indexed" && state.Fingerprint == Fingerprint(document, state, settings)) continue;
             state.Status = "Pending";
             state.ExtractionError = null;
@@ -109,23 +114,10 @@ public sealed class RagIndexer(MathArchiveDbContext db, IFileStorage files, IAss
     }
     private async Task IndexCoreAsync(Guid id, bool force, RagExtractionMode? requestedMode, CancellationToken ct)
     {
+        using var indexTiming = AiTelemetry.Measure("indexing");
         db.ChangeTracker.Clear();
         var settings = await store.GetSettingsAsync(ct);
         if (!settings.RagEnabled) return;
-
-        // Serialize work across workers without holding document row locks during provider calls.
-        await using var connection = ((NpgsqlConnection)db.Database.GetDbConnection()).CloneWith(db.Database.GetConnectionString()!);
-        await connection.OpenAsync(ct);
-        await using var job = await connection.BeginTransactionAsync(ct);
-        await using (var claim = new NpgsqlCommand("SELECT pg_try_advisory_xact_lock(12003, hashtext(@id))", connection, job))
-        {
-            claim.Parameters.AddWithValue("id", id.ToString());
-            if (await claim.ExecuteScalarAsync(ct) is not true)
-            {
-                if (force) throw new AssistantException("ReindexRunning", "Індексація вже виконується.", 409);
-                return;
-            }
-        }
 
         Document document;
         RagIndexState state;
@@ -133,13 +125,24 @@ public sealed class RagIndexer(MathArchiveDbContext db, IFileStorage files, IAss
         string? approvedText;
         bool allowVision;
         string indexingStatus;
+        string? repeatReason;
+        DateTimeOffset claimUntil;
         await using (var tx = await db.Database.BeginTransactionAsync(ct))
         {
             var current = await LockDocumentAsync(id, ct);
             if (current is null) return;
             document = current;
             state = await LockState(id).SingleOrDefaultAsync(ct) ?? new RagIndexState { MaterialId = id };
+            var now = DateTimeOffset.UtcNow;
+            if (state.IndexClaimUntil > now)
+            {
+                if (force) throw new AssistantException("ReindexRunning", "Індексація вже виконується.", 409);
+                return;
+            }
             if (db.Entry(state).State == EntityState.Detached) db.Add(state);
+            if (!force && requestedMode is null && await RagPendingIndexer.UncertainIndexCalls(db).AnyAsync(
+                call => call.MaterialId == id && (state.PaidRetryApprovedAt == null || call.StartedAt >= state.PaidRetryApprovedAt), ct))
+                return;
             fingerprint = Fingerprint(document, state, settings);
             if (!force && state.Fingerprint == fingerprint && state.Status == "Indexed" &&
                 await db.Set<RagChunk>().AnyAsync(x => x.MaterialId == id, ct)) return;
@@ -147,7 +150,14 @@ public sealed class RagIndexer(MathArchiveDbContext db, IFileStorage files, IAss
             // Only a previously explicit OCR request can authorize Vision on a worker retry.
             allowVision = requestedMode == RagExtractionMode.AllowVision ||
                 (requestedMode is null && state.Status is RagIndexState.PendingVision or RagIndexState.IndexingVision);
+            repeatReason = state.Status is "Indexing" or RagIndexState.IndexingVision or "Failed" || state.ExtractionError is not null
+                ? "IndexRetry" : force && state.IndexedAt.HasValue ? "Reindex" : null;
             indexingStatus = allowVision ? RagIndexState.IndexingVision : "Indexing";
+            // Round to PostgreSQL timestamp precision so this claim can also fence later writes.
+            var expiry = now.AddSeconds(settings.TimeoutSeconds + 60);
+            claimUntil = new DateTimeOffset(expiry.Ticks - expiry.Ticks % 10, TimeSpan.Zero);
+            state.IndexClaimUntil = claimUntil;
+            if (force) state.PaidRetryApprovedAt = now;
             state.Status = indexingStatus;
             state.ExtractionError = null;
             await db.SaveChangesAsync(ct);
@@ -156,10 +166,12 @@ public sealed class RagIndexer(MathArchiveDbContext db, IFileStorage files, IAss
         var audit = new AssistantRequest { Query = "Індексація матеріалу: " + document.Title, Intent = "Index", ActorHash = "admin-index" };
         var indexSettings = JsonSerializer.Deserialize<AssistantOptions>(JsonSerializer.Serialize(settings))!;
         indexSettings.MaxInputTokens = Math.Max(settings.MaxDocumentCharacters * 4 + 10000, 400000);
-        var context = new AssistantContext(new AssistantQuery(audit.Query), indexSettings, audit.Id) { IsIndexing = true };
+        var context = new AssistantContext(new AssistantQuery(audit.Query), indexSettings, audit.Id) { IsIndexing = true, MaterialId = id, CallerCancellation = ct, IndexRepeatReason = repeatReason };
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(settings.TimeoutSeconds));
         var token = timeout.Token;
+        audit.ReusedEmbeddings = 0;
+        audit.ReusedExtractedText = false;
         try
         {
             var sourceFingerprint = RagChunking.Hash($"native-v2:{document.StoredFileName}:{document.FileSize}");
@@ -176,17 +188,19 @@ public sealed class RagIndexer(MathArchiveDbContext db, IFileStorage files, IAss
                     state.ExtractedAt = DateTimeOffset.UtcNow;
                     state.ExtractionError = null;
                     if (allowVision && !native.Sufficient &&
-                        !await SaveExtractionAsync(document, approvedText, indexingStatus, token))
+                        !await SaveExtractionAsync(document, approvedText, indexingStatus, claimUntil, token))
                     {
                         audit.Status = "Superseded";
                         return;
                     }
                 }
+                else audit.ReusedExtractedText = IsUsableVisionText(state.ExtractedText);
                 if (allowVision && state.ExtractionStatus is "NeedsText" or "Failed")
                 {
                     var inputs = await VisionInputsAsync(document, token);
                     if (inputs.Count > 0)
                     {
+                        audit.ReusedExtractedText = false;
                         var result = await paid.ExtractAsync(context, inputs, token);
                         if (result.Text.Length > settings.MaxDocumentCharacters) throw new IOException("Vision text exceeds character limit");
                         state.ExtractedText = result.Text.Trim();
@@ -204,7 +218,7 @@ public sealed class RagIndexer(MathArchiveDbContext db, IFileStorage files, IAss
                 var extracted = state.ExtractionStatus == "Extracted";
                 if (!extracted)
                     state.Status = state.ExtractionStatus == "NeedsReview" ? "NeedsReview" : "NeedsText";
-                if (!await SaveExtractionAsync(document, approvedText, indexingStatus, token))
+                if (!await SaveExtractionAsync(document, approvedText, indexingStatus, claimUntil, token))
                 {
                     audit.Status = "Superseded";
                     return;
@@ -232,13 +246,15 @@ public sealed class RagIndexer(MathArchiveDbContext db, IFileStorage files, IAss
             {
                 var embeddingInput = prefix + chunk;
                 var hash = RagChunking.Hash(embeddingInput);
-                var vector = oldByHash.TryGetValue(hash, out var old) ? old.Embedding : await paid.EmbedAsync(context, embeddingInput, token);
+                var reused = oldByHash.TryGetValue(hash, out var old);
+                if (reused) audit.ReusedEmbeddings++;
+                var vector = reused ? old!.Embedding : await paid.EmbedAsync(context, embeddingInput, token);
                 chunks.Add(new RagChunk { MaterialId = id, Content = chunk, ContentHash = hash, ChunkIndex = chunks.Count,
                     Embedding = vector, EmbeddingModel = settings.EmbeddingModel, UpdatedAt = DateTimeOffset.UtcNow });
             }
             // Lock briefly only for committing index data; provider calls occur before this transaction.
             await using var tx = await db.Database.BeginTransactionAsync(token);
-            if (await LockCurrentStateAsync(document, approvedText, indexingStatus, token) is null)
+            if (await LockCurrentStateAsync(document, approvedText, indexingStatus, claimUntil, token) is null)
             {
                 audit.Status = "Superseded";
                 return;
@@ -258,7 +274,7 @@ public sealed class RagIndexer(MathArchiveDbContext db, IFileStorage files, IAss
             audit.Status = cancelled ? "Cancelled" : ex is AssistantException safe ? safe.Category :
                 ex is OperationCanceledException && token.IsCancellationRequested ? "TimedOut" : "IndexFailed";
             if (deferred || cancelled)
-                logger.LogInformation("RAG indexing paused for {MaterialId}: {Category}", id, audit.Status);
+                logger.LogDebug("RAG indexing paused for {MaterialId}: {Category}", id, audit.Status);
             else
                 logger.LogWarning(ex, "RAG indexing failed for {MaterialId}", id);
             db.ChangeTracker.Clear();
@@ -267,7 +283,7 @@ public sealed class RagIndexer(MathArchiveDbContext db, IFileStorage files, IAss
             try
             {
                 await using var tx = await db.Database.BeginTransactionAsync(recoveryToken);
-                var current = await LockCurrentStateAsync(document, approvedText, indexingStatus, recoveryToken);
+                var current = await LockCurrentStateAsync(document, approvedText, indexingStatus, claimUntil, recoveryToken);
                 if (current is null)
                     audit.Status = "Superseded";
                 else
@@ -289,14 +305,24 @@ public sealed class RagIndexer(MathArchiveDbContext db, IFileStorage files, IAss
         }
         finally
         {
-            audit.ExecutionsJson = JsonSerializer.Serialize(context.Executions.Select(x => x.AgentName == "Embedding" ? x with { AgentName = "IndexEmbedding" } : x));
-            audit.InputTokens = context.Executions.Sum(x => x.InputTokens);
-            audit.CostUsd = context.Executions.Sum(x => x.CostUsd);
-            audit.OutputTokens = context.Executions.Sum(x => x.OutputTokens);
-            audit.DurationMs = context.Executions.Sum(x => x.DurationMs);
+            audit.ExecutionsJson = JsonSerializer.Serialize(context.Executions);
+            audit.InputTokens = context.Executions.Sum(x => x.InputTokens) ?? 0;
+            audit.CostUsd = context.Executions.Sum(x => x.CostUsd) ?? 0;
+            audit.OutputTokens = context.Executions.Sum(x => x.OutputTokens) ?? 0;
+            audit.DurationMs = indexTiming.ElapsedMilliseconds;
             using var auditTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-            try { await store.SaveRequestAsync(audit, auditTimeout.Token); }
+            try
+            {
+                await store.SaveRequestAsync(audit, auditTimeout.Token);
+            }
             catch (Exception ex) { logger.LogError(ex, "Index audit persistence failed for {MaterialId}", id); }
+            using var releaseTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            try
+            {
+                await db.Set<RagIndexState>().Where(x => x.MaterialId == id && x.IndexClaimUntil == claimUntil)
+                    .ExecuteUpdateAsync(update => update.SetProperty(x => x.IndexClaimUntil, (DateTimeOffset?)null), releaseTimeout.Token);
+            }
+            catch (Exception ex) { logger.LogError(ex, "Index claim release failed for {MaterialId}", id); }
         }
     }
     private static bool IsUsableVisionText(string? text) => !string.IsNullOrWhiteSpace(text) &&
@@ -308,20 +334,20 @@ public sealed class RagIndexer(MathArchiveDbContext db, IFileStorage files, IAss
     private IQueryable<RagIndexState> LockState(Guid id) => db.Set<RagIndexState>()
         .FromSqlInterpolated($"""SELECT * FROM rag_index_states WHERE "MaterialId" = {id} FOR UPDATE""");
 
-    private async Task<RagIndexState?> LockCurrentStateAsync(Document document, string? approved, string indexingStatus, CancellationToken ct)
+    private async Task<RagIndexState?> LockCurrentStateAsync(Document document, string? approved, string indexingStatus, DateTimeOffset claimUntil, CancellationToken ct)
     {
         // Keep both version checks and the subsequent write in the same short transaction.
         var current = await LockDocumentAsync(document.Id, ct);
         if (current is null || current.UpdatedAt != document.UpdatedAt || current.StoredFileName != document.StoredFileName)
             return null;
         var state = await LockState(document.Id).AsNoTracking().SingleOrDefaultAsync(ct);
-        return state?.Status == indexingStatus && state.ApprovedText == approved ? state : null;
+        return state?.Status == indexingStatus && state.ApprovedText == approved && state.IndexClaimUntil == claimUntil ? state : null;
     }
 
-    private async Task<bool> SaveExtractionAsync(Document document, string? approved, string indexingStatus, CancellationToken ct)
+    private async Task<bool> SaveExtractionAsync(Document document, string? approved, string indexingStatus, DateTimeOffset claimUntil, CancellationToken ct)
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct);
-        if (await LockCurrentStateAsync(document, approved, indexingStatus, ct) is null) return false;
+        if (await LockCurrentStateAsync(document, approved, indexingStatus, claimUntil, ct) is null) return false;
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
         return true;

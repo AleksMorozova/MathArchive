@@ -51,12 +51,12 @@ public sealed class GlobalExceptionHandler(
                 Status = StatusCodes.Status404NotFound,
                 Detail = "The file associated with this material is unavailable."
             },
-            AiLimitExceededException => new ProblemDetails
+            AiLimitExceededException limit => new ProblemDetails
             {
                 Type = "about:blank",
                 Title = "AI usage limit reached",
                 Status = StatusCodes.Status429TooManyRequests,
-                Detail = "Місячний ліміт використання AI вичерпано."
+                Detail = limit.Monthly ? "Місячний ліміт використання AI вичерпано." : "Бюджет AI не дозволяє виконати цю операцію."
             },
             MaterialAnalysisException analysisException => new ProblemDetails
             {

@@ -105,3 +105,18 @@ it('keeps a draft across settings tabs and blocks invalid values', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Зберегти налаштування' }));
   await waitFor(() => expect(api.saveAssistantSettings).toHaveBeenCalledWith(expect.objectContaining({ embeddingModel: 'new-embed' }), expect.anything()));
 });
+
+it('shows ready and unavailable tariffs alongside the daily budget', async () => {
+  vi.mocked(api.getAssistantSettings).mockResolvedValue(settings);
+  vi.mocked(api.getAssistantDailyBudget).mockResolvedValue({
+    budgetUsd: 1, estimatedCommittedUsd: 0, remainingUsd: 1, exhausted: false, percentConsumed: 0, dayBoundary: 'UTC',
+    pricing: [
+      { stage: 'IndexEmbedding', model: 'text-embedding-3-small', status: 'Ready', version: 'embeddings-v1' },
+      { stage: 'ImagePosterTransformation', model: 'gpt-image-2', status: 'MissingTariff', version: null }
+    ]
+  });
+  renderPage();
+  fireEvent.click(await screen.findByText('Готовність тарифів AI'));
+  expect(screen.getByText(/Векторизація матеріалів.*embeddings-v1/)).toBeInTheDocument();
+  expect(screen.getByText(/Генерація постерів.*Немає чинного тарифу/)).toBeInTheDocument();
+});

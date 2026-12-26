@@ -2,16 +2,20 @@ using Microsoft.Extensions.Options;
 
 namespace MathArchive.Application.Ai;
 
-public sealed class OpenAiUsageCostCalculator(IOptions<OpenAiOptions> options) : IOpenAiUsageCostCalculator
+public sealed partial class OpenAiUsageCostCalculator(IOptions<OpenAiOptions> options) : IOpenAiUsageCostCalculator
 {
-    public decimal? Calculate(string model, int? inputTokens, int? outputTokens)
-    {
-        if (!inputTokens.HasValue || !outputTokens.HasValue || inputTokens < 0 || outputTokens < 0 ||
-            string.IsNullOrWhiteSpace(model)) return null;
-
-        var pricing = options.Value.Pricing
+    public OpenAiModelPricing? GetPricing(string model) =>
+        string.IsNullOrWhiteSpace(model) ? null : options.Value.Pricing
             .FirstOrDefault(entry => string.Equals(entry.Key.Trim(), model.Trim(), StringComparison.OrdinalIgnoreCase)).Value;
-        if (pricing is null || pricing.InputPerMillionTokensUsd <= 0 || (pricing.OutputPerMillionTokensUsd < 0 || (outputTokens > 0 && pricing.OutputPerMillionTokensUsd == 0)))
+
+    public decimal? Calculate(string model, int? inputTokens, int? outputTokens) =>
+        Calculate(GetPricing(model), inputTokens, outputTokens);
+
+    public static decimal? Calculate(OpenAiModelPricing? pricing, int? inputTokens, int? outputTokens)
+    {
+        if (inputTokens is null or < 0 || outputTokens is null or < 0 ||
+            pricing is null || pricing.InputPerMillionTokensUsd <= 0 ||
+            pricing.OutputPerMillionTokensUsd < 0 || (outputTokens > 0 && pricing.OutputPerMillionTokensUsd == 0))
             return null;
 
         return decimal.Round(

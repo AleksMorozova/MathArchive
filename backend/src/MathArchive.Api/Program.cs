@@ -1,3 +1,4 @@
+using MathArchive.Application.Assistant;
 using MathArchive.Api.Auth;
 using System.Text;
 using System.Text.Json.Serialization;
@@ -376,19 +377,19 @@ static void ValidateOpenAiPricing(IConfiguration configuration)
 {
     var options = configuration.GetSection("OpenAI").Get<OpenAiOptions>() ?? new OpenAiOptions();
     OpenAiPricingConfiguration.ApplyRootPricing(configuration, options);
+    try { OpenAiUsageCostCalculator.ValidateRegistry(options); }
+    catch (InvalidOperationException ex) { Console.Error.WriteLine($"Warning: {ex.Message}"); }
     foreach (var (model, pricing) in options.Pricing)
     {
-        if (pricing.InputPerMillionTokensUsd < 0 || pricing.OutputPerMillionTokensUsd < 0)
-            throw new InvalidOperationException($"OpenAI pricing for model '{model}' cannot be negative.");
+        if (pricing.InputPerMillionTokensUsd < 0 || pricing.OutputPerMillionTokensUsd < 0 ||
+            pricing.CachedInputPerMillionTokensUsd is < 0 || pricing.CachedInputPerMillionTokensUsd > pricing.InputPerMillionTokensUsd)
+            Console.Error.WriteLine($"Warning: OpenAI pricing for model '{model}' has invalid input, cached input or output rates.");
     }
-    if (!string.IsNullOrWhiteSpace(options.Model))
-    {
-        var calculator = new OpenAiUsageCostCalculator(Microsoft.Extensions.Options.Options.Create(options));
-        if (calculator.Calculate(options.Model, 1, 1) is null)
-            Console.Error.WriteLine($"Warning: OpenAI pricing is unavailable for configured model '{options.Model}'. AI usage costs will not be calculated.");
-        else
-            Console.WriteLine($"OpenAI pricing is configured for model '{options.Model}'.");
-    }
+    var calculator = new OpenAiUsageCostCalculator(Microsoft.Extensions.Options.Options.Create(options));
+    var assistant = configuration.GetSection("Assistant").Get<AssistantOptions>() ?? new AssistantOptions();
+    foreach (var issue in OpenAiPricingReadiness.Check(assistant, options, calculator, DateTimeOffset.UtcNow)
+        .Where(x => x.Status is "UnsupportedModel" or "MissingTariff"))
+        Console.Error.WriteLine($"Warning: OpenAI pricing for {issue.Stage} ({issue.Model}): {issue.Status}.");
 }
 
 static bool IsValidAdminPasswordHash(string? passwordHash)

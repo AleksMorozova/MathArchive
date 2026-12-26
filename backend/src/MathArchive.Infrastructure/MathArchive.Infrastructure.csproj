@@ -20,6 +20,7 @@
   <ItemGroup>
     <ProjectReference Include="..\MathArchive.Application\MathArchive.Application.csproj" />
     <ProjectReference Include="..\MathArchive.Domain\MathArchive.Domain.csproj" />
+    <InternalsVisibleTo Include="MathArchive.Application.Tests" />
   </ItemGroup>
 
   <PropertyGroup>

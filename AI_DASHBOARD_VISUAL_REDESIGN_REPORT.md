@@ -43,3 +43,9 @@ Additional rendered evidence: [Agents](docs/ai-dashboard-visual/after-agents.png
 - The backend solution built with zero warnings or errors. **Nine PostgreSQL integration tests** passed against a disposable PostgreSQL 16 instance. They covered the assistant aggregate, daily boundaries, access controls, and usage costs.
 - The final frontend production build passed. The local SEO build exercised its existing fallback, generating the stable pages and base sitemap. Vite retained its existing large-bundle warning.
 - No paid AI requests or production deployments were made.
+
+## Verification of checkout b5b631d
+
+- The frontend production build passed. Vite reported its existing large-bundle warning.
+- An initial parallel frontend run reported two failures, including a timeout. The complete rerun with two workers passed all 412 tests across 53 files.
+- A fresh Chromium smoke check loaded the production build with mocked API responses. All three administration pages rendered at 360, 390, 768, 1024, 1280, 1440, 1920 and 2560 CSS px without page-level horizontal overflow or browser exceptions. The check exercised the seven-day preset and opened all four statistics tabs. Desktop, tablet and mobile screenshots were reviewed alongside the baseline above.

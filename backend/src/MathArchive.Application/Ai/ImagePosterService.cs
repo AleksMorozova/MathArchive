@@ -1,10 +1,8 @@
-using System.Diagnostics;
 using FluentValidation;
 using FluentValidation.Results;
 using MathArchive.Application.Common;
 using MathArchive.Application.Files;
 using MathArchive.Domain.AiUsage;
-using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace MathArchive.Application.Ai;
@@ -12,10 +10,9 @@ namespace MathArchive.Application.Ai;
 public sealed class ImagePosterService(
     IOpenAiImagePosterClient client,
     IAiUsageRepository usageRepository,
-    IOpenAiUsageCostCalculator costCalculator,
+    AiAttemptAccounting accounting,
     IClock clock,
-    IOptions<OpenAiOptions> options,
-    ILogger<ImagePosterService> logger) : IImagePosterService
+    IOptions<OpenAiOptions> options) : IImagePosterService
 {
     private const string Operation = "ImagePosterTransformation";
     private static readonly IReadOnlyDictionary<string, string[]> SupportedImages =
@@ -34,17 +31,21 @@ public sealed class ImagePosterService(
     {
         await ValidateAsync(image, cancellationToken);
         await EnsureLimitAllowsRequestAsync(cancellationToken);
-        var startedAt = clock.UtcNow;
-        var stopwatch = Stopwatch.StartNew();
+        var attempt = (await accounting.StartAsync(Operation, options.Value.ImageModel.Trim(), Guid.NewGuid().ToString(), adminId,
+            null, 1, null, null, cancellationToken))!;
         OpenAiGeneratedImage? response = null;
+        ObservedAiUsage? failureUsage = null;
         var status = AiRequestStatus.Failed;
         string? errorType = null;
-        int? upstreamStatusCode = null;
-        string? requestId = null;
 
+        long? providerMs = null;
         try
         {
-            response = await client.TransformAsync(image, cancellationToken);
+            using (var timing = AiTelemetry.Measure("provider", Operation, attempt.Id))
+            {
+                try { response = await client.TransformAsync(image, cancellationToken); }
+                finally { providerMs = timing.ElapsedMilliseconds; }
+            }
             status = AiRequestStatus.Succeeded;
             var fileName = $"matharchive-{clock.UtcNow:yyyy-MM-dd-HHmm}.png";
             return new GeneratedPoster(response.Content, fileName, "image/png");
@@ -59,8 +60,8 @@ public sealed class ImagePosterService(
         {
             status = exception.ErrorType == "Timeout" ? AiRequestStatus.TimedOut : AiRequestStatus.Failed;
             errorType = exception.ErrorType;
-            upstreamStatusCode = exception.UpstreamStatusCode;
-            requestId = exception.RequestId;
+            failureUsage = exception.Usage ?? new(null, null, ProviderRequestId: exception.RequestId,
+                HttpStatus: exception.UpstreamStatusCode);
             throw;
         }
         catch (Exception exception)
@@ -70,22 +71,9 @@ public sealed class ImagePosterService(
         }
         finally
         {
-            stopwatch.Stop();
-            var configuredModel = options.Value.ImageModel.Trim();
-            var cost = response is null ? null : costCalculator.Calculate(
-                configuredModel, response.InputTokens, response.OutputTokens);
-            var usage = new AiUsageRecord(startedAt, Operation, configuredModel, status, stopwatch.ElapsedMilliseconds,
-                response?.InputTokens, response?.OutputTokens, response?.TotalTokens,
-                response?.HttpStatusCode ?? upstreamStatusCode, response?.RequestId ?? requestId,
-                errorType, cost, adminId);
-            try
-            {
-                await usageRepository.AddAsync(usage, CancellationToken.None);
-            }
-            catch (Exception exception)
-            {
-                logger.LogError(exception, "AI usage telemetry could not be persisted for request {UsageRecordId}.", usage.Id);
-            }
+            var usage = response is null ? failureUsage : new ObservedAiUsage(response.InputTokens, response.OutputTokens,
+                response.TotalTokens, response.RequestId, response.ReturnedModel, response.HttpStatusCode, response.Details);
+            await accounting.FinishAsync(attempt, status, usage, errorType, providerMs);
         }
     }
 
